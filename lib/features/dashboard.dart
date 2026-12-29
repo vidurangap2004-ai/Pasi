@@ -89,13 +89,13 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                   children: [
                     Icon(Icons.health_and_safety_outlined),
                     SizedBox(width: 8),
-                    Text(
+                    Flexible(child: Text(
                       'App health check',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                       ),
-                    ),
+                    )),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -840,7 +840,7 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                     children: [
                       Row(
                         children: [
-                          Container(
+                          Flexible(child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
                               vertical: 6,
@@ -858,18 +858,20 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                                   color: _lime,
                                 ),
                                 const SizedBox(width: 6),
-                                Text(
+                                Flexible(child: Text(
                                   '${fmtDate(now)} · ${fmtTime(now)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700,
                                   ),
-                                ),
+                                )),
                               ],
                             ),
-                          ),
-                          const Spacer(),
+                          )),
+                          const SizedBox(width: 8),
                           const Icon(
                             Icons.account_balance_wallet,
                             color: _lime,

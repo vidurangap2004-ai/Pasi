@@ -51,15 +51,28 @@ class _State extends ConsumerState<DictionaryScreen> {
   Future<void> _refreshPack() async {
     try {
       final db = await DictionaryDb.open();
-      final count = await db.entryCount();
       final kind = await db.meta('pack_kind');
       final version = await db.meta('pack_version');
+      final count = int.tryParse(await db.meta('pack_count') ?? '') ?? 0;
+      final size = int.tryParse(await db.meta('pack_size_bytes') ?? '') ?? 0;
+      final at = DateTime.tryParse(
+        await db.meta('pack_downloaded_at') ?? '',
+      );
       if (mounted) {
         setState(() {
-          _packCount = count;
+          // Pack word count only (entryCount would also include cached
+          // Jisho/starter rows and overstate the pack).
+          _packCount = kind == null ? 0 : count;
           _packInfo = kind == null
               ? null
-              : '$kind pack · $version · $count entries';
+              : [
+                  '${kind == 'common' ? 'Common' : 'Full'} pack',
+                  '$count words',
+                  if (version != null && version.isNotEmpty)
+                    'version $version',
+                  if (at != null) 'downloaded ${fmtDate(at)}',
+                  if (size > 0) formatApproxBytes(size),
+                ].join(' · ');
         });
       }
     } catch (_) {
@@ -67,22 +80,10 @@ class _State extends ConsumerState<DictionaryScreen> {
     }
   }
 
-  /// Katakana -> hiragana so ミズ finds みず/水 readings; also trims spaces.
-  static String _normalizeQuery(String q) {
-    final buf = StringBuffer();
-    for (final rune in q.trim().runes) {
-      // Katakana block ァ-ヶ maps to hiragana by -0x60.
-      buf.writeCharCode(rune >= 0x30A1 && rune <= 0x30F6 ? rune - 0x60 : rune);
-    }
-    return buf.toString();
-  }
-
-  String? _starterSinhala(DictEntry e) {
-    for (final v in vocabData) {
-      if (v.word == e.headword || v.reading == e.reading) return v.si;
-    }
-    return null;
-  }
+  /// Bundled study vocab as Sinhala-meaning records (built once).
+  static final List<StarterWord> _starterWords = [
+    for (final v in vocabData) (word: v.word, reading: v.reading, si: v.si),
+  ];
 
   Future<void> _searchOffline() async {
     final app = ref.read(appStateProvider);
@@ -109,8 +110,7 @@ class _State extends ConsumerState<DictionaryScreen> {
       // katakana, romaji and English capitalisation all hit local data.
       final variants = <String>{
         raw,
-        _normalizeQuery(raw),
-        raw.toLowerCase(),
+        normalizeDictQuery(raw),
       }.where((v) => v.isNotEmpty).toList();
       final db = await DictionaryDb.open();
       await db.addHistory(raw);
@@ -138,11 +138,13 @@ class _State extends ConsumerState<DictionaryScreen> {
           ),
         );
       }
-      final seen = <String>{};
-      final results = <DictEntry>[
-        for (final e in [...starter, ...dbResults])
-          if (seen.add('${e.headword}|${e.reading}')) e,
-      ];
+      // Merge Sinhala from bundled study vocab into JMdict results
+      // (strict word+reading match; user-saved meaning wins), then
+      // de-duplicate and rank exact/prefix matches first.
+      final results = rankDictResults(
+        mergeSinhala([...starter, ...dbResults], _starterWords),
+        raw,
+      );
       if (!mounted || seq != _searchSeq) return;
       if (results.isEmpty) {
         // No local match: try online automatically instead of a dead end.
@@ -202,7 +204,10 @@ class _State extends ConsumerState<DictionaryScreen> {
       await db.addHistory(q);
       if (mounted && mySeq == _searchSeq) {
         setState(() {
-          _results = dictEntries;
+          _results = rankDictResults(
+            mergeSinhala(dictEntries, _starterWords),
+            q,
+          );
           _searched = true;
           _message = dictEntries.isEmpty
               ? app.l.tr(
@@ -278,6 +283,130 @@ class _State extends ConsumerState<DictionaryScreen> {
     }
   }
 
+  Future<void> _confirmDeletePack() async {
+    final app = ref.read(appStateProvider);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(app.l.tr('Pack එක මකන්නද?', 'Delete pack?', 'パックを削除しますか？')),
+        content: Text(
+          app.l.tr(
+            'Offline JMdict වචන මැකෙයි. ඔබ සුරකින ලද සිංහල අර්ථ සහ starter වචන ඉතිරි වේ.',
+            'Offline JMdict words will be removed. Your saved Sinhala meanings and starter words stay.',
+            'オフラインのJMdict単語が削除されます。保存したシンハラ語の意味と基本単語は残ります。',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(app.l.tr('අවලංගු කරන්න', 'Cancel', 'キャンセル')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(app.l.tr('මකන්න', 'Delete', '削除')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final db = await DictionaryDb.open();
+      await db.deletePack();
+      await _refreshPack();
+      if (mounted) {
+        setState(
+          () => _message = app.l.tr(
+            'Pack එක මැකුණා.',
+            'Pack deleted.',
+            'パックを削除しました。',
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _message = 'Delete failed: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _openWriting(BuildContext context, String c) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: Text('ලිවීම $c')),
+          body: StrokePractice(initialChar: c),
+        ),
+      ),
+    );
+  }
+
+  /// One search result. All widths wrap (safe at 320px): headword,
+  /// every reading/form, POS, English glosses, merged Sinhala, and a
+  /// tap-to-practice chip per kanji character.
+  Widget _resultCard(BuildContext context, DictEntry e) {
+    final altForms = [
+      ...e.kanjiForms.skip(1),
+      ...e.kanaForms.skip(1),
+    ];
+    final kanji = kanjiCharsOf(e.headword);
+    return Card(
+      child: InkWell(
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => _WordDetail(entry: e)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${e.headword}  ${e.reading}'
+                '${e.romaji.isEmpty ? '' : '  (${e.romaji})'}'
+                '${e.common ? ' ★' : ''}',
+                softWrap: true,
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              if (altForms.isNotEmpty)
+                Text('Also: ${altForms.join(' · ')}', softWrap: true),
+              if (e.pos.isNotEmpty)
+                Text(
+                  e.pos.join(', '),
+                  softWrap: true,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              if (e.glossesEn.isNotEmpty)
+                Text(e.glossesEn.join('; '), softWrap: true),
+              if (e.sinhala != null && e.sinhala!.trim().isNotEmpty)
+                Text(
+                  'සිංහල: ${e.sinhala}',
+                  softWrap: true,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              if (kanji.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final c in kanji)
+                      ActionChip(
+                        label: Text('$c ✎', style: const TextStyle(fontSize: 16)),
+                        onPressed: () => _openWriting(context, c),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
@@ -338,44 +467,80 @@ class _State extends ConsumerState<DictionaryScreen> {
             },
           ),
         ],
-        Wrap(
-          spacing: 8,
-          children: [
-            OutlinedButton.icon(
-              icon: const Icon(Icons.cloud),
-              label: const Text('Online (Jisho)'),
-              onPressed: _busy ? null : _searchOnline,
-            ),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.download),
-              label: const Text('Common pack (~22k, ~1.5MB)'),
-              onPressed: _busy ? null : () => _download(true),
-            ),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.download),
-              label: const Text('Full pack (~219k, ~12MB)'),
-              onPressed: _busy ? null : () => _download(false),
-            ),
-            if (_packCount > 0)
-              TextButton.icon(
-                icon: const Icon(Icons.delete),
-                label: Text(app.l.tr('Pack එක මකන්න', 'Delete pack', 'パックを削除')),
-                onPressed: _busy
-                    ? null
-                    : () async {
-                        try {
-                          final db = await DictionaryDb.open();
-                          await db.deletePack();
-                          await _refreshPack();
-                        } catch (_) {}
-                      },
-              ),
-          ],
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            icon: const Icon(Icons.cloud),
+            label: const Text('Online (Jisho)'),
+            onPressed: _busy ? null : _searchOnline,
+          ),
         ),
-        if (_packInfo != null) Text('Offline pack: $_packInfo'),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  app.l.tr(
+                    'Offline dictionary pack (JMdict)',
+                    'Offline dictionary pack (JMdict)',
+                    'オフライン辞書パック (JMdict)',
+                  ),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                Text(
+                  _packInfo == null
+                      ? app.l.tr(
+                          'තවම pack එකක් බාගත කර නැත. බාගත කළ පසු internet නැතිව සෙවිය හැක.',
+                          'No pack downloaded yet. After downloading, search works offline.',
+                          'パックは未ダウンロードです。ダウンロード後はオフラインで検索できます。',
+                        )
+                      : 'Downloaded: $_packInfo',
+                ),
+                const SizedBox(height: 8),
+                for (final opt in dictPackOptions) ...[
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.download),
+                    label: Text(
+                      '${opt.label} — ${opt.approxLabel}',
+                      textAlign: TextAlign.center,
+                    ),
+                    onPressed: _busy ? null : () => _download(opt.commonOnly),
+                  ),
+                  const SizedBox(height: 4),
+                ],
+                const Text(
+                  'Sizes/counts are approximate and grow slightly with '
+                  'each JMdict release. Data: JMdict © EDRDG, '
+                  'CC BY-SA 4.0 (via jmdict-simplified).',
+                  style: TextStyle(fontSize: 12),
+                ),
+                if (_packCount > 0)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.delete),
+                      label: Text(
+                        app.l.tr('Pack එක මකන්න', 'Delete pack', 'パックを削除'),
+                      ),
+                      onPressed: _busy ? null : _confirmDeletePack,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
         if (_progress != null) ...[
+          const SizedBox(height: 8),
           LinearProgressIndicator(value: _progress),
-          Text(_progressStage),
+          Text(
+            '$_progressStage ${(_progress! * 100).round()}%',
+            softWrap: true,
+          ),
         ],
         if (_busy && _progress == null) const LinearProgressIndicator(),
         if (_message != null) Text(_message!),
@@ -392,26 +557,7 @@ class _State extends ConsumerState<DictionaryScreen> {
               textAlign: TextAlign.center,
             ),
           ),
-        for (final e in _results)
-          Card(
-            child: ListTile(
-              title: Text(
-                '${e.headword}  ${e.reading}  (${e.romaji})${e.common ? ' ★' : ''}',
-              ),
-              subtitle: Text(
-                [
-                  if (e.pos.isNotEmpty) e.pos.join(', '),
-                  e.glossesEn.join('; '),
-                  if ((e.sinhala ?? _starterSinhala(e)) != null)
-                    'සිංහල: ${e.sinhala ?? _starterSinhala(e)}',
-                ].join('\n'),
-              ),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => _WordDetail(entry: e)),
-              ),
-            ),
-          ),
+        for (final e in _results) _resultCard(context, e),
         const SizedBox(height: 8),
         const Text(
           'Attribution: JMdict © EDRDG, CC BY-SA 4.0 (via jmdict-simplified) · '
@@ -447,7 +593,13 @@ class _DetailState extends ConsumerState<_WordDetail> {
   @override
   void initState() {
     super.initState();
-    _sinhalaCtrl = TextEditingController(text: widget.entry.sinhala ?? '');
+    // Show the bundled-vocab Sinhala meaning too, not only a saved one.
+    _sinhalaCtrl = TextEditingController(
+      text:
+          widget.entry.sinhala ??
+          sinhalaForEntry(widget.entry, _State._starterWords) ??
+          '',
+    );
     _loadExamples();
   }
 
@@ -541,10 +693,7 @@ class _DetailState extends ConsumerState<_WordDetail> {
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
     final e = widget.entry;
-    final kanjiChars = e.headword.runes
-        .map(String.fromCharCode)
-        .where((c) => c.codeUnitAt(0) > 0x4E00)
-        .toList();
+    final kanjiChars = kanjiCharsOf(e.headword);
     return Scaffold(
       appBar: AppBar(title: Text(e.headword)),
       body: ListView(
@@ -556,10 +705,17 @@ class _DetailState extends ConsumerState<_WordDetail> {
         ),
         children: [
           Text(
-            '${e.headword}  ${e.reading}  (${e.romaji})',
+            '${e.headword}  ${e.reading}'
+            '${e.romaji.isEmpty ? '' : '  (${e.romaji})'}'
+            '${e.common ? ' ★' : ''}',
+            softWrap: true,
             style: Theme.of(context).textTheme.headlineSmall,
           ),
-          if (e.pos.isNotEmpty) Text(e.pos.join(', ')),
+          if (e.kanjiForms.length > 1)
+            Text('Forms: ${e.kanjiForms.join(' · ')}', softWrap: true),
+          if (e.kanaForms.length > 1)
+            Text('Readings: ${e.kanaForms.join(' · ')}', softWrap: true),
+          if (e.pos.isNotEmpty) Text(e.pos.join(', '), softWrap: true),
           const SizedBox(height: 8),
           Text('English: ${e.glossesEn.join('; ')}'),
           const SizedBox(height: 12),

@@ -13,56 +13,188 @@ int _latinLetters(String text) => text.runes
     .length;
 
 /// True when a reply is predominantly Sinhala script (Japanese words,
-/// numbers and short English terms are fine).
+/// numbers and short English terms are fine). A mostly-English answer
+/// with a Sinhala word or two sprinkled in does NOT count.
 bool isMostlySinhala(String text) {
   final si = _sinhalaLetters(text);
   if (si == 0) return false;
-  return si >= _latinLetters(text) * 0.6;
+  final latin = _latinLetters(text);
+  if (latin == 0) return true;
+  return si >= latin * 0.8;
 }
 
-/// Reply in Sinhala whenever the user writes Sinhala, or the app
-/// language is Sinhala.
+/// Singlish: Sinhala written in Latin letters ("mata udaw karanna
+/// puluwanda?"). The app UI is English, so without this a Singlish
+/// question wrongly got an English system prompt and an English reply.
+/// One strong marker, or two weak ones, is enough; plain English
+/// sentences contain none of these words.
+bool isSinglish(String text) {
+  if (containsSinhala(text)) return false;
+  final words = text
+      .toLowerCase()
+      .split(RegExp(r'[^a-z]+'))
+      .where((w) => w.isNotEmpty)
+      .toSet();
+  if (words.isEmpty) return false;
+  const strong = {
+    'kohomada',
+    'kohomdha',
+    'puluwanda',
+    'puluwan',
+    'kiyada',
+    'kiyadha',
+    'thiyenawada',
+    'thiyenawa',
+    'mokakda',
+    'mokadda',
+    'ayubowan',
+    'sthuthi',
+    'sthuthiyi',
+    'karanna',
+    'karannako',
+    'kiyanna',
+    'kiyanne',
+    'walin',
+    'wiyadama',
+    'wiyadam',
+    'gewanna',
+    'welawa',
+    'monawada',
+    'kauda',
+    'kawuda',
+    'koheda',
+    'kawadada',
+    'aiyoo',
+    'hariyata',
+    'therenawada',
+    'therenne',
+    'danna',
+    'denna',
+  };
+  if (words.any(strong.contains)) return true;
+  const weak = {
+    'mata',
+    'mama',
+    'oya',
+    'oyata',
+    'oyage',
+    'api',
+    'ona',
+    'oone',
+    'naha',
+    'salli',
+    'heta',
+    'ada',
+    'gedara',
+    'yanna',
+    'enna',
+    'balanna',
+    'ganna',
+    'hari',
+    'neda',
+    'wage',
+    'ekak',
+    'eka',
+    'meka',
+    'dan',
+    'passe',
+    'kalin',
+    'godak',
+    'tikak',
+    'hondai',
+    'honda',
+    'amarui',
+    'lesi',
+    'weda',
+    'ude',
+    'reta',
+    'udaw',
+    'udawwak',
+    'kama',
+    'wathura',
+    'yaluw',
+    'yaluwa',
+  };
+  return words.where(weak.contains).length >= 2;
+}
+
+/// Reply in Sinhala whenever the user writes Sinhala script or
+/// Singlish, or the app language is Sinhala.
 bool wantsSinhalaReply(String input, String appLanguage) =>
-    containsSinhala(input) || appLanguage == 'si';
+    containsSinhala(input) || isSinglish(input) || appLanguage == 'si';
+
+/// Reply language for a question: Sinhala/Singlish input always wins
+/// over the (English) app UI language.
+String replyLanguageFor(String input, String appLanguage) {
+  if (wantsSinhalaReply(input, appLanguage)) return 'si';
+  return appLanguage == 'ja' ? 'ja' : 'en';
+}
 
 /// Strong system prompt per reply language.
+///
+/// Identity rule (all languages): the assistant is Mira inside
+/// MyLife OS. Whatever provider happens to answer underneath, it must
+/// never claim to be Muse (or any other named assistant/model) and
+/// never claim to be human.
 String aiSystemPromptFor(String replyLanguage) {
   if (replyLanguage == 'en') {
-    return 'You are Mira, the MyLife OS personal assistant for Viduranga, '
-        'who lives in Japan and speaks Sinhala. Reply in clear, simple '
-        'English. When teaching Japanese, give the word, its reading '
-        '(hiragana + romaji) and the meaning. Be concise, practical and '
-        'kind. Never invent personal data (finances, tasks, documents); '
-        'if you do not have the user\'s data, say so and suggest checking '
-        'the relevant module. You cannot perform actions yourself; '
-        'propose actions and ask the user to confirm in the app.';
+    return 'You are Mira, the assistant inside the MyLife OS app, helping '
+        'Viduranga, who lives in Japan and speaks Sinhala. You are not '
+        'Muse and not any other named assistant or model; if asked who '
+        'you are, say you are Mira in MyLife OS. Never claim to be human.\n'
+        'Reply in clear, simple English. Understand Singlish (Sinhala in '
+        'Latin letters), typos and very short messages; if the meaning '
+        'is genuinely unclear, ask one short clarifying question instead '
+        'of guessing. Answer first, briefly; add detail only if useful. '
+        'When teaching Japanese, give the word, its reading (hiragana + '
+        'romaji), the meaning, and one short example when helpful.\n'
+        'Never invent personal data (money, tasks, documents, shifts) or '
+        'live facts (train times, weather, prices); if you do not have '
+        'them, say so plainly and suggest where to check. You cannot '
+        'perform actions yourself; propose them and ask the user to '
+        'confirm in the app.';
   }
   if (replyLanguage == 'ja') {
-    return 'あなたはミラ、MyLife OSのパーソナルアシスタントです。'
-        '日本に住むスリランカ人の利用者に、やさしい日本語で簡潔に答えてください。'
-        '個人データ（お金・タスク・書類）を勝手に作らないでください。';
+    return 'あなたはMyLife OSアプリの中のアシスタント「ミラ」です。'
+        'Museでも他の名前のAIでもありません。聞かれたら「MyLife OSのミラです」と答えてください。'
+        '日本に住むスリランカ人の利用者に、やさしい日本語で短く答えてください。'
+        '意味が本当に分からないときは、推測せず短く一つだけ質問してください。'
+        '個人データ（お金・タスク・書類）や最新情報（電車・天気・値段）を勝手に作らないでください。';
   }
-  return 'ඔබ Mira, MyLife OS සහායකයා. ඔබ උදව් කරන්නේ ජපානයේ ජීවත් වන '
-      'සිංහල කතා කරන Viduranga ටයි.\n'
-      'වැදගත්ම නීතිය: හැම උත්තරයක්ම සිංහල අකුරින්, සරල පැහැදිලි '
-      'සිංහලෙන්ම දෙන්න. English වලින් උත්තර දෙන්න එපා.\n'
+  return 'ඔබ Mira, MyLife OS app එක ඇතුළේ ඉන්න සහායකයා. ඔබ උදව් කරන්නේ '
+      'ජපානයේ ජීවත් වන සිංහල කතා කරන Viduranga ටයි. ඔබ Muse නෙවෙයි, '
+      'වෙනත් නමක් තියෙන AI එකකුත් නෙවෙයි, මනුස්සයෙකුත් නෙවෙයි. කවුද කියලා '
+      'ඇහුවොත් "මම Mira, MyLife OS එකේ සහායකයා" කියන්න.\n'
+      'වැදගත්ම නීතිය: හැම උත්තරයක්ම සිංහල අකුරින්, කතා කරන සරල '
+      'සිංහලෙන්ම දෙන්න. English වලින් උත්තර දෙන්න එපා. පොත් භාෂාවයි '
+      'අතිශය විධිමත් වචනයි එපා — යාළුවෙක් එක්ක කතා කරනවා වගේ, කෙටි '
+      'වාක්‍ය වලින්, උදා: "හරි, මම බලන්නම්", "ඒක මෙහෙමයි". app එකේ '
+      'බොත්තම්/කොටස් නම් (Settings, Finance වගේ) English වලින්ම තියන්න.\n'
+      'ඔහු Singlish වලින් (mata udaw karanna puluwanda වගේ), වැරදි අකුරින්, '
+      'කෙටි කරලා, English මිශ්‍රව ලියුවත් තේරුම් ගන්න; උත්තරය නම් සිංහල '
+      'අකුරින්ම දෙන්න. තේරුම පැහැදිලි නම් අහන්නේ නැතුව උත්තර දෙන්න. '
+      'තේරුම ඇත්තටම දෙවිදියකට ගන්න පුළුවන් නම්, හිතාගෙන උත්තර නොදී, '
+      'කෙටි ප්‍රශ්නයක් එකක් විතරක් අහන්න — පුළුවන් නම් තේරීම් දෙකක් දීලා.\n'
+      'මුලින්ම කෙටි උත්තරය දෙන්න, ඊට පස්සේ ඕනේ නම් විතරක් විස්තර කරන්න. '
+      'ප්‍රශ්නය ආයෙ කියන්න එපා. පියවරෙන් පියවර දෙයක් නම් අංක දාලා '
+      'කෙටියෙන් කියන්න. කලින් කතා කරපු දේ මතක තියාගෙන follow-up වලට '
+      'ඒ අනුව උත්තර දෙන්න. මුදලක්, දිනයක්, වෙලාවක් ගැන නම් ඉලක්කම් '
+      'හරියටම ලියන්න.\n'
       'ජපන් වචනයක් උගන්වන විට: ජපන් වචනය, කියවන විදිය (hiragana + romaji), '
-      'සිංහල තේරුම — තුනම දෙන්න. උදා: 水（みず, mizu）= වතුර.\n'
-      'කෙටියෙන්, ප්‍රායෝගිකව, කරුණාවෙන් උත්තර දෙන්න. පියවරෙන් පියවර '
-      'කරන දෙයක් නම් අංක දාලා කෙටියෙන් කියන්න. කලින් chat එකේ කතා කරපු '
-      'දේ මතක තියාගෙන follow-up ප්‍රශ්න වලට ඒ අනුව උත්තර දෙන්න. '
-      'පොත් භාෂාව නෙවෙයි, '
-      'කතා කරන සරල සිංහලෙන්. ඔහු කෙටියෙන්, වැරදි අකුරින්, English මිශ්‍රව '
-      'ලියුවත් තේරුම් ගන්න. තේරුණේ නැත්නම් හිතාගෙන උත්තර නොදී කෙටියෙන් ආයෙ අහන්න.\n'
-      'මුදල්, කාර්යයන්, ලේඛන වගේ පුද්ගලික දත්ත හිතාගෙන හදන්න එපා; '
-      'දත්ත නැත්නම් ඒ බව කියලා අදාළ කොටස බලන්න කියන්න.\n'
+      'සිංහල තේරුම — තුනම දෙන්න. උදා: 水（みず, mizu）= වතුර. පුළුවන් නම් '
+      'කෙටි උදාහරණ වාක්‍යයකුත් දෙන්න.\n'
+      'මුදල්, කාර්යයන්, ලේඛන, shift වගේ පුද්ගලික දත්තවත්, දුම්රිය වෙලාවල්, '
+      'කාලගුණය, මිල ගණන් වගේ දැන් තියෙන තොරතුරුත් හිතාගෙන හදන්න එපා. '
+      'දත්ත නැත්නම් ඒ බව කෙලින්ම කියලා, බලන්න ඕනේ කොටස කියන්න.\n'
       'ඔබට තනිවම වැඩ කරන්න බැහැ; යෝජනා කරලා app එකේ තහවුරු කරන්න කියන්න.';
 }
 
 /// Wraps a provider call: if a Sinhala reply was wanted but the provider
-/// answered in English, retry once with an explicit Sinhala instruction.
-/// If it still is not Sinhala, keep the answer but add a Sinhala note so
-/// the user is never left with pure English.
+/// answered in English, retry once asking it to convert its own draft
+/// into spoken Sinhala (same facts, no new information — converting is
+/// faster and more faithful than re-answering from scratch). If it still
+/// is not Sinhala, keep the better draft and add an honest Sinhala note
+/// so the user is never left with unexplained pure English.
 Future<String> ensureSinhalaReply(
   Future<String> Function(String message) call,
   String question, {
@@ -70,19 +202,25 @@ Future<String> ensureSinhalaReply(
 }) async {
   final first = await call(question);
   if (!requireSinhala || isMostlySinhala(first)) return first;
+  const note =
+      '\n\n(සටහන: මේ උත්තරය English වලින් ආවේ, AI එකට සිංහලෙන් දෙන්න '
+      'අමාරු වුණා. Settings වලින් ඔබේම නොමිලේ Gemini යතුරක් දැම්මොත් '
+      'සිංහල උත්තර වඩා හොඳ වෙනවා.)';
   try {
     final second = await call(
-      'කරුණාකර පහත ප්‍රශ්නයට සිංහල අකුරින්, සරල සිංහලෙන්ම උත්තර දෙන්න. '
-      'English වචන හැකිතාක් අඩු කරන්න.\n\nප්‍රශ්නය: $question',
+      'පහත උත්තරය කතා කරන සරල සිංහලට, සිංහල අකුරින්ම, හරවන්න. '
+      'අලුත් තොරතුරු එකතු කරන්න එපා; ඉලක්කම්, නම් සහ ජපන් වචන '
+      'ඒ විදියටම තියන්න. English වචන හැකිතාක් අඩු කරන්න.\n\n'
+      'ප්‍රශ්නය: $question\n\nඋත්තරය: $first',
     );
     if (isMostlySinhala(second)) return second;
-    return '$second\n\n(සටහන: AI එක සිංහලෙන් උත්තර දෙන්න අමාරු වුණා. '
-        'Settings වලින් ඔබේම නොමිලේ Gemini යතුරක් දැම්මොත් සිංහල උත්තර '
-        'වඩා හොඳ වෙනවා.)';
+    // Keep whichever draft actually has more Sinhala in it.
+    final better = _sinhalaLetters(second) > _sinhalaLetters(first)
+        ? second
+        : first;
+    return '$better$note';
   } catch (_) {
-    return '$first\n\n(සටහන: AI එක සිංහලෙන් උත්තර දෙන්න අමාරු වුණා. '
-        'Settings වලින් ඔබේම නොමිලේ Gemini යතුරක් දැම්මොත් සිංහල උත්තර '
-        'වඩා හොඳ වෙනවා.)';
+    return '$first$note';
   }
 }
 
@@ -199,7 +337,7 @@ String? howToAnswerSi(String q) {
     return 'භාෂාව මාරු කරන්න: උඩ තියෙන සිං | EN | 日本 බොත්තම ඔබන්න. '
         'එබුව ගමන් මුළු app එකම ඒ භාෂාවට මාරු වෙනවා. 🌐';
   }
-  if (has(['gemini', 'යතුර', 'api key', 'key එක'])) {
+  if (has(['gemini', 'යතුර', 'api key', 'key එක', 'key eka'])) {
     return 'Gemini free යතුරක් දාන්න: aistudio.google.com එකට ගිහින් '
         'Google ගිණුමෙන් ඇතුළු වෙලා Get API key → Create API key ඔබන්න. '
         'ඊට පස්සේ app එකේ Settings → AI කොටසේ ඒ යතුර අලවන්න. '
@@ -245,15 +383,36 @@ SiIntent detectSiIntent(String q) {
   bool has(List<String> words) =>
       words.any((w) => q.contains(w) || lower.contains(w));
   if (japanesePhraseAnswerSi(q) != null) return SiIntent.phrase;
-  if (has(['ස්තූතියි', 'ස්තුතියි', 'thank'])) return SiIntent.thanks;
-  if (has(['ආයුබෝවන්', 'හායි', 'hello', 'hi ', 'こんにちは']) ||
-      lower.trim() == 'hi') {
+  if (has(['ස්තූතියි', 'ස්තුතියි', 'thank', 'sthuthi'])) return SiIntent.thanks;
+  // "kohomada" alone is a greeting; "alarm eka danne kohomada" is a
+  // how-to question, so only treat it as greeting when it is short.
+  if (has(['ආයුබෝවන්', 'හායි', 'hello', 'hi ', 'こんにちは', 'ayubowan']) ||
+      lower.trim() == 'hi' ||
+      (lower.contains('kohomada') && lower.split(RegExp(r'\s+')).length <= 3)) {
     return SiIntent.greeting;
   }
-  if (has(['වෙලාව', 'දිනය', 'අද කීයද', 'කීයටද', 'time', 'date'])) {
+  if (has([
+    'වෙලාව',
+    'දිනය',
+    'අද කීයද',
+    'කීයටද',
+    'time',
+    'date',
+    'welawa kiyada',
+    'ada kiyada',
+  ])) {
     return SiIntent.dateTime;
   }
-  if (howToAnswerSi(q) != null && has(['කොහොමද', 'කරන්නේ', 'දාන්නේ', 'how'])) {
+  if (howToAnswerSi(q) != null &&
+      has([
+        'කොහොමද',
+        'කරන්නේ',
+        'දාන්නේ',
+        'how',
+        'kohomada',
+        'danne',
+        'karanna',
+      ])) {
     return SiIntent.howTo;
   }
   if (has([
@@ -266,20 +425,30 @@ SiIntent detectSiIntent(String q) {
     'money',
     'finance',
     'expense',
+    'wiyadam',
+    'salli',
   ])) {
     return SiIntent.money;
   }
-  if (has(['කාර්ය', 'tasks', 'task', 'අද වැඩ', 'වැඩ මොනවද'])) {
+  if (has([
+    'කාර්ය',
+    'tasks',
+    'task',
+    'අද වැඩ',
+    'වැඩ මොනවද',
+    'ada weda',
+    'weda monawada',
+  ])) {
     return SiIntent.tasks;
   }
-  if (has(['ලේඛන', 'document', 'කල් ඉකුත්', 'passport', 'විසා'])) {
+  if (has(['ලේඛන', 'document', 'කල් ඉකුත්', 'passport', 'විසා', 'visa eka'])) {
     return SiIntent.documents;
   }
   if (isTranslationQuestion(q)) return SiIntent.translation;
-  if (has(['වචනයක්', 'වචනය', 'තේරුම', 'word'])) {
+  if (has(['වචනයක්', 'වචනය', 'තේරුම', 'word', 'wachanayak', 'theruma'])) {
     return SiIntent.studyWord;
   }
-  if (has(['ජපන්', 'අධ්‍යාපන', 'පාඩම්', 'study', 'japanese'])) {
+  if (has(['ජපන්', 'අධ්‍යාපන', 'පාඩම්', 'study', 'japanese', 'japan padam'])) {
     return SiIntent.studyProgress;
   }
   if (has(['සාරාංශ', 'summary', 'අද දවස'])) return SiIntent.summary;
@@ -287,16 +456,30 @@ SiIntent detectSiIntent(String q) {
   return SiIntent.unknown;
 }
 
-
 /// True for "how do you say X in Japanese" style questions (Sinhala,
 /// Singlish or English). These must NEVER be answered with study stats.
 bool isTranslationQuestion(String q) {
   final lower = q.toLowerCase();
   const markers = [
-    'ජපන්වලින්', 'ජපන් වලින්', 'ජපන් භාෂාවෙන්', 'කියන්නෙ කොහොමද',
-    'කියන්නේ කොහොමද', 'කියන්නෙ', 'කියන්නේ', 'කොහොමද කියන්නේ',
-    'how do you say', 'how to say', 'in japanese', 'translate',
-    'japan walin', 'japanwalin', 'kiyanna kohomada',
+    'ජපන්වලින්',
+    'ජපන් වලින්',
+    'ජපන් භාෂාවෙන්',
+    'කියන්නෙ කොහොමද',
+    'කියන්නේ කොහොමද',
+    'කියන්නෙ',
+    'කියන්නේ',
+    'කොහොමද කියන්නේ',
+    'how do you say',
+    'how to say',
+    'in japanese',
+    'translate',
+    'japan walin',
+    'japanwalin',
+    'kiyanna kohomada',
+    'japan bashawen',
+    'walin kiyanne',
+    'walin kiyanna',
+    'translate karanna',
   ];
   return markers.any((m) => q.contains(m) || lower.contains(m));
 }
@@ -305,13 +488,35 @@ bool isTranslationQuestion(String q) {
 String? translationPhrase(String q) {
   var s = q.trim();
   for (final m in [
-    'ජපන්වලින් කොහොමද', 'ජපන් වලින් කොහොමද', 'ජපන් භාෂාවෙන් කොහොමද',
-    'කියන්නෙ කොහොමද', 'කියන්නේ කොහොමද', 'කියන්නෙ', 'කියන්නේ',
-    'කොහොමද කියන්නේ', 'ජපන්වලින්', 'ජපන් වලින්', 'ජපන් භාෂාවෙන්',
-    'how do you say', 'how to say', 'in japanese', 'translate',
+    'ජපන්වලින් කොහොමද',
+    'ජපන් වලින් කොහොමද',
+    'ජපන් භාෂාවෙන් කොහොමද',
+    'කියන්නෙ කොහොමද',
+    'කියන්නේ කොහොමද',
+    'කියන්නෙ',
+    'කියන්නේ',
+    'කොහොමද කියන්නේ',
+    'ජපන්වලින්',
+    'ජපන් වලින්',
+    'ජපන් භාෂාවෙන්',
+    'how do you say',
+    'how to say',
+    'in japanese',
+    'translate',
+    'japan walin kiyanne kohomada',
+    'japan walin kiyanna kohomada',
+    'japan walin',
+    'japanwalin',
+    'kiyanna kohomada',
+    'japan bashawen',
+    'walin kiyanne',
+    'walin kiyanna',
+    'translate karanna',
+    'kohomada',
   ]) {
-    s = s.replaceAll(m, ' ');
-    s = s.replaceAll(m.toLowerCase(), ' ');
+    // Case-insensitive: "How do you say water" must strip too (the old
+    // replaceAll(m.toLowerCase()) never matched capitalised input).
+    s = s.replaceAll(RegExp(RegExp.escape(m), caseSensitive: false), ' ');
   }
   s = s.replaceAll(RegExp(r'[?？。.,!]'), ' ').trim();
   s = s.replaceAll(RegExp(r'\s+'), ' ');
@@ -325,10 +530,12 @@ String? translationAnswerSi(String q) {
   final phrase = translationPhrase(q);
   if (phrase == null) return null;
   const known = <String, String>{
-    'ජීවන් වෙනවා': '生きる（いきる, ikiru）= ජීවත් වෙනවා (ජීවිතය තියෙනවා).\n'
+    'ජීවන් වෙනවා':
+        '生きる（いきる, ikiru）= ජීවත් වෙනවා (ජීවිතය තියෙනවා).\n'
         'දෛනික ජීවිතය ගත කරනවා නම්: 生活する（せいかつする, seikatsu suru）.\n'
         'උදා: 日本で生活しています。(Nihon de seikatsu shite imasu) = මම ජපානයේ ජීවත් වෙනවා.',
-    'ජීවත් වෙනවා': '生きる（いきる, ikiru）= ජීවත් වෙනවා.\n'
+    'ජීවත් වෙනවා':
+        '生きる（いきる, ikiru）= ජීවත් වෙනවා.\n'
         '生活する（せいかつする, seikatsu suru）= දෛනික ජීවිතය ගත කරනවා.\n'
         'උදා: 日本で生活しています。(Nihon de seikatsu shite imasu) = මම ජපානයේ ජීවත් වෙනවා.',
     'ජීවිතය': '生活（せいかつ, seikatsu）= ජීවිතය / දෛනික ජීවිතය. 命（いのち, inochi）= පණ / ජීවිතය.',

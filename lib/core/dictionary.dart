@@ -39,6 +39,18 @@ class DictEntry {
       kanjiForms.isNotEmpty ? kanjiForms.first : kanaForms.firstOrNull ?? '';
   String get reading => kanaForms.firstOrNull ?? '';
 
+  DictEntry copyWith({String? sinhala}) => DictEntry(
+    id: id,
+    kanjiForms: kanjiForms,
+    kanaForms: kanaForms,
+    romaji: romaji,
+    pos: pos,
+    glossesEn: glossesEn,
+    common: common,
+    sinhala: sinhala ?? this.sinhala,
+    source: source,
+  );
+
   Map<String, Object?> toRow() => {
     'id': id,
     'kanji_forms': kanjiForms.join(' '),
@@ -72,31 +84,47 @@ class DictEntry {
   );
 }
 
-/// Parses one jmdict-simplified word object.
+/// Parses one jmdict-simplified word object. Malformed sub-entries are
+/// skipped instead of throwing, so one bad word cannot abort a whole
+/// pack index. Duplicate forms/POS/glosses are de-duplicated in order.
 DictEntry? parseJmdictWord(Map<String, Object?> w) {
-  List<String> texts(Object? v) => ((v as List?) ?? const [])
-      .map((e) => '${(e as Map)['text'] ?? ''}')
-      .where((e) => e.isNotEmpty)
-      .toList();
+  List<Map> maps(Object? v) =>
+      ((v as List?) ?? const []).whereType<Map>().toList();
+  List<String> texts(Object? v) {
+    final seen = <String>{};
+    return [
+      for (final e in maps(v))
+        if ('${e['text'] ?? ''}'.trim().isNotEmpty &&
+            seen.add('${e['text']}'.trim()))
+          '${e['text']}'.trim(),
+    ];
+  }
+
   final kanji = texts(w['kanji']);
   final kana = texts(w['kana']);
   if (kanji.isEmpty && kana.isEmpty) return null;
   final common = [
-    ...(w['kanji'] as List? ?? const []),
-    ...(w['kana'] as List? ?? const []),
-  ].any((e) => (e as Map)['common'] == true);
+    ...maps(w['kanji']),
+    ...maps(w['kana']),
+  ].any((e) => e['common'] == true);
   final pos = <String>{};
   final glosses = <String>[];
-  for (final s in (w['sense'] as List?) ?? const []) {
-    final sense = (s as Map).cast<String, Object?>();
-    pos.addAll(((sense['partOfSpeech'] as List?) ?? const []).map((e) => '$e'));
-    for (final g in (sense['gloss'] as List?) ?? const []) {
-      final gloss = (g as Map).cast<String, Object?>();
-      if (gloss['lang'] == 'eng') glosses.add('${gloss['text']}');
+  final seenGloss = <String>{};
+  for (final sense in maps(w['sense'])) {
+    pos.addAll(
+      ((sense['partOfSpeech'] as List?) ?? const [])
+          .map((e) => '$e'.trim())
+          .where((e) => e.isNotEmpty),
+    );
+    for (final gloss in maps(sense['gloss'])) {
+      final text = '${gloss['text'] ?? ''}'.trim();
+      if (gloss['lang'] == 'eng' && text.isNotEmpty && seenGloss.add(text)) {
+        glosses.add(text);
+      }
     }
   }
   return DictEntry(
-    id: '${w['id']}',
+    id: '${w['id'] ?? ''}',
     kanjiForms: kanji,
     kanaForms: kana,
     romaji: kana.isEmpty ? '' : kanaToRomaji(kana.first),
@@ -104,6 +132,201 @@ DictEntry? parseJmdictWord(Map<String, Object?> w) {
     glossesEn: glosses,
     common: common,
   );
+}
+
+// ---------------------------------------------------------- pack options
+
+/// One downloadable JMdict pack. Word counts/sizes are honest
+/// approximations of recent jmdict-simplified releases (common
+/// ~22.6k words / ~1.5 MB zip; full ~219k words / ~11 MB zip, checked
+/// 2026-12); both grow slowly with each weekly release, so the UI
+/// must label them "approx".
+class DictPackOption {
+  const DictPackOption({
+    required this.commonOnly,
+    required this.label,
+    required this.approxWords,
+    required this.approxDownloadMb,
+  });
+  final bool commonOnly;
+  final String label;
+  final int approxWords;
+  final double approxDownloadMb;
+
+  String get approxLabel =>
+      '~${(approxWords / 1000).round()}k words · '
+      '~${approxDownloadMb.toStringAsFixed(approxDownloadMb < 2 ? 1 : 0)} MB '
+      'download (approx)';
+}
+
+const dictPackOptions = <DictPackOption>[
+  DictPackOption(
+    commonOnly: true,
+    label: 'Common pack',
+    approxWords: 22000,
+    approxDownloadMb: 1.5,
+  ),
+  DictPackOption(
+    commonOnly: false,
+    label: 'Full pack',
+    approxWords: 219000,
+    approxDownloadMb: 11,
+  ),
+];
+
+/// Picks the right jmdict-simplified release asset name, or null.
+/// The full pack must not accidentally match the common or
+/// with-examples assets, which share the `jmdict-eng-` prefix area.
+String? pickJmdictAssetName(Iterable<String> names, {required bool commonOnly}) {
+  for (final name in names) {
+    if (!name.endsWith('.json.zip')) continue;
+    if (commonOnly) {
+      if (name.startsWith('jmdict-eng-common-')) return name;
+    } else if (name.startsWith('jmdict-eng-') &&
+        !name.contains('common') &&
+        !name.contains('examples')) {
+      return name;
+    }
+  }
+  return null;
+}
+
+/// "~1.5 MB" / "~11 MB" / "840 KB" for a downloaded byte count.
+String formatApproxBytes(int bytes) {
+  if (bytes <= 0) return '';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).round()} KB';
+  final mb = bytes / (1024 * 1024);
+  return '~${mb.toStringAsFixed(mb < 10 ? 1 : 0)} MB';
+}
+
+// ------------------------------------------------- query / merge / rank
+
+/// Normalizes a search query: trims, katakana -> hiragana (so ミズ
+/// finds みず/水), Latin lowercased (romaji/English are stored lower).
+String normalizeDictQuery(String q) {
+  final buf = StringBuffer();
+  for (final rune in q.trim().toLowerCase().runes) {
+    // Katakana block ァ-ヶ maps to hiragana by -0x60.
+    buf.writeCharCode(rune >= 0x30A1 && rune <= 0x30F6 ? rune - 0x60 : rune);
+  }
+  return buf.toString();
+}
+
+/// True for CJK kanji (incl. extension A and the iteration mark 々),
+/// false for kana/Latin/punctuation.
+bool isKanjiChar(String c) {
+  if (c.isEmpty) return false;
+  final r = c.runes.first;
+  return (r >= 0x4E00 && r <= 0x9FFF) ||
+      (r >= 0x3400 && r <= 0x4DBF) ||
+      r == 0x3005;
+}
+
+/// Distinct kanji characters of [word], in order (for writing practice).
+List<String> kanjiCharsOf(String word) {
+  final seen = <String>{};
+  return [
+    for (final c in word.runes.map(String.fromCharCode))
+      if (isKanjiChar(c) && seen.add(c)) c,
+  ];
+}
+
+/// A bundled study-vocab word carrying a Sinhala meaning.
+typedef StarterWord = ({String word, String reading, String si});
+
+/// Sinhala meaning for [e] from bundled study vocab, or null.
+///
+/// Matching is deliberately strict: the written form must match AND
+/// the reading must be compatible. A reading-only match is never used,
+/// because homophones (e.g. 橋/箸 both はし) would show the wrong
+/// Sinhala meaning.
+String? sinhalaForEntry(DictEntry e, Iterable<StarterWord> starter) {
+  for (final v in starter) {
+    if (v.si.trim().isEmpty) continue;
+    final wordMatches =
+        e.kanjiForms.contains(v.word) || e.kanaForms.contains(v.word);
+    if (!wordMatches) continue;
+    final readingOk =
+        e.kanaForms.isEmpty ||
+        v.reading.isEmpty ||
+        e.kanaForms.contains(v.reading) ||
+        // Kana-only starter word whose word IS the reading.
+        v.word == v.reading;
+    if (readingOk) return v.si;
+  }
+  return null;
+}
+
+/// Fills in Sinhala meanings from bundled study vocab where an entry
+/// has none. An existing (user-saved) Sinhala meaning always wins.
+List<DictEntry> mergeSinhala(
+  List<DictEntry> entries,
+  Iterable<StarterWord> starter,
+) {
+  final list = starter.toList();
+  return [
+    for (final e in entries)
+      if (e.sinhala != null && e.sinhala!.trim().isNotEmpty)
+        e
+      else
+        e.copyWith(sinhala: sinhalaForEntry(e, list)),
+  ];
+}
+
+/// Lower is better. Exact Japanese form beats exact romaji/English/
+/// Sinhala, which beats prefix, which beats substring.
+int dictMatchScore(DictEntry e, String rawQuery) {
+  final q = normalizeDictQuery(rawQuery);
+  if (q.isEmpty) return 6;
+  final forms = [...e.kanjiForms, ...e.kanaForms];
+  if (forms.contains(q)) return 0;
+  final glosses = e.glossesEn.map((g) => g.toLowerCase()).toList();
+  if (e.romaji.toLowerCase() == q ||
+      glosses.contains(q) ||
+      (e.sinhala ?? '').trim() == rawQuery.trim()) {
+    return 1;
+  }
+  if (forms.any((f) => f.startsWith(q)) ||
+      e.romaji.toLowerCase().startsWith(q)) {
+    return 2;
+  }
+  if (glosses.any((g) => g.startsWith(q)) ||
+      (e.sinhala ?? '').startsWith(rawQuery.trim())) {
+    return 3;
+  }
+  if (forms.any((f) => f.contains(q)) ||
+      e.romaji.toLowerCase().contains(q)) {
+    return 4;
+  }
+  if (glosses.any((g) => g.contains(q)) ||
+      (e.sinhala ?? '').contains(rawQuery.trim())) {
+    return 5;
+  }
+  return 6;
+}
+
+/// De-duplicates by headword+reading (keeping the richer entry: one
+/// with Sinhala, then more glosses, then common) and sorts by
+/// [dictMatchScore], common words first within a score.
+List<DictEntry> rankDictResults(List<DictEntry> entries, String query) {
+  final byKey = <String, DictEntry>{};
+  int richness(DictEntry e) =>
+      (e.sinhala != null && e.sinhala!.trim().isNotEmpty ? 100 : 0) +
+      e.glossesEn.length * 2 +
+      (e.common ? 1 : 0);
+  for (final e in entries) {
+    final key = '${e.headword}|${e.reading}';
+    final old = byKey[key];
+    if (old == null || richness(e) > richness(old)) byKey[key] = e;
+  }
+  final out = byKey.values.toList()
+    ..sort((a, b) {
+      final s = dictMatchScore(a, query).compareTo(dictMatchScore(b, query));
+      if (s != 0) return s;
+      if (a.common != b.common) return a.common ? -1 : 1;
+      return a.headword.length.compareTo(b.headword.length);
+    });
+  return out;
 }
 
 const _romajiMap = {
@@ -376,20 +599,36 @@ class DictionaryDb {
   Future<List<DictEntry>> search(String query, {int limit = 50}) async {
     final q = query.trim();
     if (q.isEmpty) return const [];
-    final like = '%$q%';
+    // Escape LIKE wildcards so a literal %/_ in the query can't match all.
+    final esc = q
+        .replaceAll(r'\', r'\\')
+        .replaceAll('%', r'\%')
+        .replaceAll('_', r'\_');
+    final like = '%$esc%';
     final rows = await db.rawQuery(
       '''SELECT e.*, u.sinhala AS sinhala FROM entries e
          LEFT JOIN user_words u ON u.word_key = e.id
-         WHERE e.kanji_forms LIKE ? OR e.kana_forms LIKE ?
-            OR e.romaji LIKE ? OR e.glosses_en LIKE ?
-            OR u.sinhala LIKE ?
+         WHERE e.kanji_forms LIKE ? ESCAPE '\\'
+            OR e.kana_forms LIKE ? ESCAPE '\\'
+            OR e.romaji LIKE ? ESCAPE '\\'
+            OR e.glosses_en LIKE ? ESCAPE '\\'
+            OR u.sinhala LIKE ? ESCAPE '\\'
          ORDER BY
-           CASE WHEN e.kanji_forms = ? OR e.kana_forms = ? THEN 0
-                WHEN e.kanji_forms LIKE ? OR e.kana_forms LIKE ? THEN 1
+           CASE WHEN (' ' || e.kanji_forms || ' ') LIKE ? ESCAPE '\\'
+                  OR (' ' || e.kana_forms || ' ') LIKE ? ESCAPE '\\'
+                  OR e.romaji = ? THEN 0
+                WHEN e.kanji_forms LIKE ? ESCAPE '\\'
+                  OR e.kana_forms LIKE ? ESCAPE '\\'
+                  OR e.romaji LIKE ? ESCAPE '\\' THEN 1
                 ELSE 2 END,
            e.common DESC
          LIMIT ?''',
-      [like, like, like, like, like, q, q, '$q%', '$q%', limit],
+      [
+        like, like, like, like, like, //
+        '% $esc %', '% $esc %', q.toLowerCase(),
+        '$esc%', '$esc%', '$esc%',
+        limit,
+      ],
     );
     return rows.map(DictEntry.fromRow).toList();
   }
@@ -458,14 +697,14 @@ class DictionaryDb {
     final assets = ((rel['assets'] as List?) ?? const []).map(
       (e) => (e as Map).cast<String, Object?>(),
     );
-    final wanted = commonOnly ? 'jmdict-eng-common-' : 'jmdict-eng-';
-    final asset = assets.firstWhere(
-      (a) =>
-          '${a['name']}'.startsWith(wanted) &&
-          '${a['name']}'.endsWith('.json.zip') &&
-          (commonOnly || !'${a['name']}'.contains('common')),
-      orElse: () => throw IntegrationException('Dictionary asset not found'),
+    final wantedName = pickJmdictAssetName(
+      assets.map((a) => '${a['name']}'),
+      commonOnly: commonOnly,
     );
+    if (wantedName == null) {
+      throw IntegrationException('Dictionary asset not found');
+    }
+    final asset = assets.firstWhere((a) => '${a['name']}' == wantedName);
     final url = '${asset['browser_download_url']}';
     final total = (asset['size'] as num?)?.toInt() ?? 0;
 
@@ -492,9 +731,10 @@ class DictionaryDb {
       final doc = (jsonDecode(
         utf8.decode(jsonFile.content as List<int>),
       ) as Map).cast<String, Object?>();
-      final words = ((doc['words'] as List?) ?? const []).map(
-        (e) => (e as Map).cast<String, Object?>(),
-      );
+      final words = ((doc['words'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => e.cast<String, Object?>())
+          .toList();
       onProgress(0.8, 'දර්ශකගත කරමින් Indexing ${words.length} words');
       await db.delete('entries', where: "source = 'jmdict'");
       var count = 0;
@@ -521,6 +761,7 @@ class DictionaryDb {
       await setMeta('pack_kind', commonOnly ? 'common' : 'full');
       await setMeta('pack_version', '${rel['tag_name']}');
       await setMeta('pack_count', '$count');
+      await setMeta('pack_size_bytes', '${bytes.length}');
       await setMeta('pack_downloaded_at', DateTime.now().toIso8601String());
       onProgress(1, 'සම්පූර්ණයි Done');
       return count;

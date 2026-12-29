@@ -273,6 +273,19 @@ class _ConversationState extends ConsumerState<_ConversationView> {
       app.bump();
     } catch (_) {
       if (mounted && _input.text.isEmpty) _input.text = text;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              app.l.tr(
+                'පණිවිඩය සුරකින්න බැරි වුණා. නැවත උත්සාහ කරන්න.',
+                'Could not save the message. Please try again.',
+                'メッセージを保存できませんでした。もう一度お試しください。',
+              ),
+            ),
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -287,6 +300,7 @@ class _ConversationState extends ConsumerState<_ConversationView> {
       'email' => 'mailto:?body=$encoded',
       _ => '',
     };
+    if (url.isEmpty) return;
     try {
       await _channel.invokeMethod('openUrl', {'url': url});
     } catch (_) {
@@ -479,15 +493,24 @@ class _TelegramBotState extends ConsumerState<_TelegramBotCard> {
           ok = decoded is Map && decoded['ok'] == true;
         } catch (_) {}
       }
+      if (ok) _token.clear();
       if (mounted) {
         setState(
           () => _status = ok
               ? 'සාර්ථකයි ✅ Telegram එකට පණිවිඩය ගියා.'
-              : 'අසාර්ථකයි: ${resp.statusCode}',
+              : 'අසාර්ථකයි (${resp.statusCode}). Token එකයි chat ID එකයි '
+                    'හරිද බලන්න.',
         );
       }
-    } catch (e) {
-      if (mounted) setState(() => _status = 'දෝෂය: $e');
+    } catch (_) {
+      // Never show the raw error: the request URL contains the bot
+      // token, and exception text can include that URL.
+      if (mounted) {
+        setState(
+          () => _status =
+              'සම්බන්ධ වෙන්න බැරි වුණා. internet එක බලලා නැවත උත්සාහ කරන්න.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

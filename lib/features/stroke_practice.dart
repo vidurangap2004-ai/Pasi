@@ -10,6 +10,17 @@ import '../core/logic.dart' show fmtDate;
 import '../core/stroke_data.dart';
 import 'study_data.dart';
 
+/// Built-in N5/N4 info for [char], or null when the character is not in
+/// [kanjiData] (kana, higher-level kanji, anything from search/dictionary).
+/// Callers must show an honest fallback for null instead of inventing
+/// readings or meanings.
+KanjiItem? kanjiInfoFor(String char) {
+  for (final k in kanjiData) {
+    if (k.char == char) return k;
+  }
+  return null;
+}
+
 /// Kanji/kana stroke-order writing practice.
 /// Data: KanjiVG (CC BY-SA 3.0) bundled offline + online fetch/cache.
 class StrokePractice extends ConsumerStatefulWidget {
@@ -33,19 +44,50 @@ class _State extends ConsumerState<StrokePractice> {
   Timer? _timer;
   String? _feedback;
   final _search = TextEditingController();
+  final _selectorScroll = ScrollController();
+
+  /// Kanji selector level filter: 'N5', 'N4', or null for all 320.
+  String? _levelFilter = 'N5';
 
   @override
   void initState() {
     super.initState();
     _char = widget.initialChar ?? _char;
+    // Open on the level that contains the starting character so the
+    // selector shows it selected instead of a wall of all 320 chips.
+    _levelFilter = kanjiInfoFor(_char)?.level ?? 'N5';
     _load(_char);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToChar(_char));
   }
 
   @override
   void dispose() {
     _timer?.cancel();
     _search.dispose();
+    _selectorScroll.dispose();
     super.dispose();
+  }
+
+  List<KanjiItem> get _selectorItems => [
+    for (final k in kanjiData)
+      if (_levelFilter == null || k.level == _levelFilter) k,
+  ];
+
+  /// Scrolls the compact horizontal selector so [char] is visible.
+  /// Cells are 3 rows tall, ~52px per column (46px cell + 6px gap).
+  void _scrollToChar(String char) {
+    if (!mounted || !_selectorScroll.hasClients) return;
+    final index = _selectorItems.indexWhere((k) => k.char == char);
+    if (index < 0) return;
+    final target = (index ~/ 3) * 52.0;
+    _selectorScroll.jumpTo(
+      target.clamp(0, _selectorScroll.position.maxScrollExtent),
+    );
+  }
+
+  void _loadFromSearch() {
+    final t = _search.text.trim();
+    if (t.isNotEmpty) _load(String.fromCharCode(t.runes.first));
   }
 
   int _loadGeneration = 0;
@@ -53,15 +95,26 @@ class _State extends ConsumerState<StrokePractice> {
   Future<void> _load(String char) async {
     final generation = ++_loadGeneration;
     if (!mounted) return;
+    // Show the new character (and its readings/meaning) immediately, even
+    // while stroke data loads or if that load fails.
+    final info = kanjiInfoFor(char);
+    final filterChanged =
+        info != null && _levelFilter != null && _levelFilter != info.level;
     setState(() {
+      _char = char;
+      if (filterChanged) _levelFilter = info.level;
       _loading = true;
       _error = null;
       _drawn.clear();
+      _currentStroke = null;
       _feedback = null;
       _step = 0;
       _animProgress = 0;
       _playing = false;
     });
+    if (filterChanged) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToChar(char));
+    }
     _timer?.cancel();
     try {
       final data = await StrokeData.load(char);
@@ -174,6 +227,59 @@ class _State extends ConsumerState<StrokePractice> {
     }
   }
 
+  /// Readings/meaning for the selected character from the built-in data.
+  /// Characters outside the N5/N4 list (search, dictionary, kana) get an
+  /// honest note — never invented readings.
+  Widget _infoCard(BuildContext context) {
+    final info = kanjiInfoFor(_char);
+    final kana = kanaChart
+        .where((k) => k.hiragana == _char || k.katakana == _char)
+        .firstOrNull;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _char,
+              style: const TextStyle(fontSize: 44, height: 1.1),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: info != null
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${info.level} · On-yomi: ${info.onYomi} · '
+                          'Kun-yomi: ${info.kunYomi}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        Text('සිංහල: ${info.si}'),
+                        Text('English: ${info.en}'),
+                        Text('උදාහරණ වචනය Example word: ${info.examples}'),
+                      ],
+                    )
+                  : Text(
+                      kana != null
+                          ? 'Kana: ${kana.hiragana} / ${kana.katakana} · '
+                                'Romaji: ${kana.romaji}'
+                          : 'මෙම අකුර built-in N5/N4 ලැයිස්තුවේ නැත — '
+                                'කියවීම/අර්ථය මෙහි පෙන්වන්නේ නැත. '
+                                'Not in the built-in N5/N4 list, so no '
+                                'reading/meaning is shown here; check the '
+                                'Dictionary tab. Stroke practice still '
+                                'works when KanjiVG data is available.',
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = L10n(ref.watch(appStateProvider.select((a) => a.language)));
@@ -194,28 +300,100 @@ class _State extends ConsumerState<StrokePractice> {
           'offline වැඩ කරයි.',
         ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 6,
-          children: [
-            for (final k in kanjiData)
-              ChoiceChip(
-                label: Text(k.char, style: const TextStyle(fontSize: 18)),
-                selected: _char == k.char,
-                onSelected: (_) => _load(k.char),
-              ),
-          ],
+        // Level filter first: 320 kanji as one Wrap filled the whole
+        // screen. The selector below is a compact 3-row horizontal grid.
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final level in const <String?>['N5', 'N4', null])
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(
+                      level == null
+                          ? 'All (${kanjiData.length})'
+                          : '$level (${kanjiData.where((k) => k.level == level).length})',
+                    ),
+                    selected: _levelFilter == level,
+                    onSelected: (_) {
+                      setState(() => _levelFilter = level);
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        // Keep the selected character visible, or start
+                        // the new level from its first kanji.
+                        if (_selectorItems.any((k) => k.char == _char)) {
+                          _scrollToChar(_char);
+                        } else if (_selectorScroll.hasClients) {
+                          _selectorScroll.jumpTo(0);
+                        }
+                      });
+                    },
+                  ),
+                ),
+            ],
+          ),
         ),
         const SizedBox(height: 6),
-        Wrap(
-          spacing: 6,
-          children: [
-            for (final k in kanaChart.take(15))
-              ChoiceChip(
-                label: Text(k.hiragana),
-                selected: _char == k.hiragana,
-                onSelected: (_) => _load(k.hiragana),
-              ),
-          ],
+        SizedBox(
+          height: 150,
+          child: GridView.builder(
+            controller: _selectorScroll,
+            scrollDirection: Axis.horizontal,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              mainAxisSpacing: 6,
+              crossAxisSpacing: 6,
+              childAspectRatio: 1,
+            ),
+            itemCount: _selectorItems.length,
+            itemBuilder: (context, i) {
+              final k = _selectorItems[i];
+              final selected = _char == k.char;
+              final scheme = Theme.of(context).colorScheme;
+              return Material(
+                color: selected
+                    ? scheme.primaryContainer
+                    : scheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => _load(k.char),
+                  child: Center(
+                    child: Text(
+                      k.char,
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: selected
+                            ? FontWeight.w800
+                            : FontWeight.normal,
+                        color: selected
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 40,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final k in kanaChart.take(15))
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(k.hiragana),
+                    selected: _char == k.hiragana,
+                    onSelected: (_) => _load(k.hiragana),
+                  ),
+                ),
+            ],
+          ),
         ),
         const SizedBox(height: 8),
         Row(
@@ -223,26 +401,24 @@ class _State extends ConsumerState<StrokePractice> {
             Expanded(
               child: TextField(
                 controller: _search,
+                textInputAction: TextInputAction.search,
                 decoration: const InputDecoration(
-                  hintText: 'ඕනෑම අකුරක් Any character (online fetch + cache)',
+                  hintText:
+                      'ඕනෑම අකුරක් Any character (first character is used)',
                   border: OutlineInputBorder(),
                 ),
-                onSubmitted: (v) {
-                  final t = v.trim();
-                  if (t.isNotEmpty) _load(String.fromCharCode(t.runes.first));
-                },
+                onSubmitted: (_) => _loadFromSearch(),
               ),
             ),
             const SizedBox(width: 8),
             FilledButton(
-              onPressed: () {
-                final t = _search.text.trim();
-                if (t.isNotEmpty) _load(String.fromCharCode(t.runes.first));
-              },
+              onPressed: _loadFromSearch,
               child: Text(l.tr('ගන්න', 'Load', '取得')),
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        _infoCard(context),
         const SizedBox(height: 12),
         if (_loading) const LinearProgressIndicator(),
         if (_error != null)
@@ -253,7 +429,9 @@ class _State extends ConsumerState<StrokePractice> {
         if (data != null) ...[
           Text(
             '$_char · ඉරි ${data.strokeCount} ක් · පෙන්වන ඉර: '
-            '${_step.clamp(0, data.strokeCount)}/${data.strokeCount}',
+            '${_step.clamp(0, data.strokeCount)}/${data.strokeCount} · '
+            'ඇඟිල්ලෙන් ලා පැහැති අකුර උඩ අඳින්න (draw with your finger '
+            'over the faint ghost outline)',
           ),
           const SizedBox(height: 8),
           AspectRatio(
@@ -264,21 +442,36 @@ class _State extends ConsumerState<StrokePractice> {
                 builder: (context, constraints) {
                   final size = constraints.maxWidth;
                   Offset toLocal(Offset p) => p / 109 * size;
-                  Offset fromLocal(Offset p) => p / size * 109;
-                  return GestureDetector(
-                    onPanStart: (d) => setState(
+                  Offset fromLocal(Offset p) {
+                    final v = p / size * 109;
+                    return Offset(
+                      v.dx.clamp(0, 109),
+                      v.dy.clamp(0, 109),
+                    );
+                  }
+
+                  // Raw pointer events, not a pan gesture: inside the
+                  // page ListView a pan recognizer can lose the gesture
+                  // arena to scrolling, eating the user's strokes.
+                  // The canvas is a drawing surface; the page still
+                  // scrolls from anywhere outside it.
+                  void finishStroke() => setState(() {
+                    if (_currentStroke != null &&
+                        _currentStroke!.length > 1) {
+                      _drawn.add(_currentStroke!);
+                    }
+                    _currentStroke = null;
+                  });
+                  return Listener(
+                    behavior: HitTestBehavior.opaque,
+                    onPointerDown: (d) => setState(
                       () => _currentStroke = [fromLocal(d.localPosition)],
                     ),
-                    onPanUpdate: (d) => setState(
+                    onPointerMove: (d) => setState(
                       () => _currentStroke?.add(fromLocal(d.localPosition)),
                     ),
-                    onPanEnd: (_) => setState(() {
-                      if (_currentStroke != null &&
-                          _currentStroke!.length > 1) {
-                        _drawn.add(_currentStroke!);
-                      }
-                      _currentStroke = null;
-                    }),
+                    onPointerUp: (_) => finishStroke(),
+                    onPointerCancel: (_) => finishStroke(),
                     child: CustomPaint(
                       size: Size.square(size),
                       painter: _StrokePainter(
@@ -338,7 +531,7 @@ class _State extends ConsumerState<StrokePractice> {
               ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.clear),
-                label: Text(l.t('delete')),
+                label: Text(l.tr('මකන්න', 'Clear', '消す')),
                 onPressed: () => setState(() {
                   _drawn.clear();
                   _feedback = null;

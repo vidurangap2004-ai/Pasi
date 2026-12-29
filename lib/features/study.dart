@@ -20,6 +20,87 @@ import 'package:video_player/video_player.dart';
 
 const levels = ['N5', 'N4'];
 
+/// One level of the syllabus checklist. Counts are computed from the real
+/// bundled data; targets are the commonly-cited cumulative textbook
+/// figures (JLPT publishes no official word/kanji/grammar list).
+/// Adjectives and verbs are subsets of [vocab] and have no separate
+/// commonly-cited target, so none is invented for them.
+class SyllabusLevel {
+  const SyllabusLevel({
+    required this.level,
+    required this.vocab,
+    required this.adjectives,
+    required this.verbs,
+    required this.grammar,
+    required this.kanji,
+    required this.cumulativeVocab,
+    required this.cumulativeGrammar,
+    required this.cumulativeKanji,
+    required this.vocabTarget,
+    required this.grammarTarget,
+    required this.kanjiTarget,
+  });
+  final String level;
+
+  /// Items tagged with this level alone.
+  final int vocab, adjectives, verbs, grammar, kanji;
+
+  /// This level plus every easier level (N4 targets are cumulative).
+  final int cumulativeVocab, cumulativeGrammar, cumulativeKanji;
+
+  /// Commonly-cited cumulative targets: vocab ~800/~1500,
+  /// grammar ~100/~180, kanji ~100/~300 for N5 / through N4.
+  final int vocabTarget, grammarTarget, kanjiTarget;
+}
+
+/// Syllabus checklist figures for N5 and N4, from the actual data lists.
+List<SyllabusLevel> syllabusChecklist() {
+  int vocab(String level, [bool Function(Vocab)? test]) => vocabData
+      .where((v) => v.level == level && (test == null || test(v)))
+      .length;
+  int grammar(String level) =>
+      allGrammarLessons.where((g) => g.level == level).length;
+  int kanji(String level) => kanjiData.where((k) => k.level == level).length;
+  SyllabusLevel make(
+    String level,
+    List<String> upTo,
+    int vocabTarget,
+    int grammarTarget,
+    int kanjiTarget,
+  ) => SyllabusLevel(
+    level: level,
+    vocab: vocab(level),
+    adjectives: vocab(level, (v) => v.type.contains('adjective')),
+    verbs: vocab(level, (v) => v.type == 'verb'),
+    grammar: grammar(level),
+    kanji: kanji(level),
+    cumulativeVocab: upTo.fold(0, (a, l) => a + vocab(l)),
+    cumulativeGrammar: upTo.fold(0, (a, l) => a + grammar(l)),
+    cumulativeKanji: upTo.fold(0, (a, l) => a + kanji(l)),
+    vocabTarget: vocabTarget,
+    grammarTarget: grammarTarget,
+    kanjiTarget: kanjiTarget,
+  );
+  return [
+    make('N5', const ['N5'], 800, 100, 100),
+    make('N4', const ['N5', 'N4'], 1500, 180, 300),
+  ];
+}
+
+/// Opens stroke-order writing practice for one character (same route
+/// pattern the dictionary already uses).
+void _openWriting(BuildContext context, String char) {
+  Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: Text('ලිවීම Write $char')),
+        body: StrokePractice(initialChar: char),
+      ),
+    ),
+  );
+}
+
 class StudyScreen extends StatefulWidget {
   const StudyScreen({super.key});
   @override
@@ -38,7 +119,7 @@ class _StudyScreenState extends State<StudyScreen> {
   Widget build(BuildContext context) {
     // Tab indexes: 0 Home, 1 Dictionary, 2 Kana, 3 Vocab, 4 Grammar,
     // 5 Adjectives, 6 Verbs, 7 Kanji, 8 Flashcards, 9 Quiz,
-    // 10 Progress, 11 Online, 12 Writing, 13 Focus.
+    // 10 Progress, 11 Syllabus, 12 Online, 13 Writing, 14 Focus.
     return Column(
       children: [
         const _StudyHero(),
@@ -58,6 +139,7 @@ class _StudyScreenState extends State<StudyScreen> {
               ('Flashcards', _Flashcards(key: ValueKey('flash-$_level'), initialLevel: _level)),
               ('Quiz', _Quiz(key: ValueKey('quiz-$_level'), initialLevel: _level)),
               ('Progress', const _Progress()),
+              ('Syllabus', const _Syllabus()),
               ('Online lookup', const OnlineLookup()),
               ('Writing', const StrokePractice()),
               ('Focus', const PomodoroScreen()),
@@ -274,6 +356,16 @@ class _StudyHome extends ConsumerWidget {
               avatar: const Icon(Icons.swap_horiz, size: 18),
               label: const Text('Verbs'),
               onPressed: () => onGo(6),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.checklist, size: 18),
+              label: const Text('Syllabus'),
+              onPressed: () => onGo(11),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.edit, size: 18),
+              label: const Text('Writing'),
+              onPressed: () => onGo(13),
             ),
           ],
         ),
@@ -914,11 +1006,13 @@ class _KanaState extends State<_Kana> {
             itemCount: kanaChart.length,
             itemBuilder: (context, i) {
               final k = kanaChart[i];
+              final shown = _katakana ? k.katakana : k.hiragana;
               return Card(
                 child: InkWell(
+                  onLongPress: () => _openWriting(context, shown),
                   onTap: () => showDialog<void>(
                     context: context,
-                    builder: (_) => AlertDialog(
+                    builder: (dialogContext) => AlertDialog(
                       title: Text(
                         '${k.hiragana} / ${k.katakana}',
                         style: const TextStyle(fontSize: 40),
@@ -926,8 +1020,16 @@ class _KanaState extends State<_Kana> {
                       content: Text('Romaji: ${k.romaji}'),
                       actions: [
                         TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text('OK'),
+                          onPressed: () => Navigator.pop(dialogContext),
+                          child: const Text('Close'),
+                        ),
+                        FilledButton.icon(
+                          icon: const Icon(Icons.edit, size: 18),
+                          label: const Text('Write / Practice'),
+                          onPressed: () {
+                            Navigator.pop(dialogContext);
+                            _openWriting(context, shown);
+                          },
                         ),
                       ],
                     ),
@@ -1104,7 +1206,7 @@ class _KanjiState extends State<_KanjiList> {
         .toList();
     return Column(
       children: [
-        _notice(context, 'Core kanji list: N5 ${kanjiData.where((k) => k.level == 'N5').length} + N4 ${kanjiData.where((k) => k.level == 'N4').length} more. JLPT has no official kanji list; these are the commonly-cited textbook core sets.'),
+        _notice(context, 'Core kanji list: N5 ${kanjiData.where((k) => k.level == 'N5').length} + N4 ${kanjiData.where((k) => k.level == 'N4').length} more. JLPT has no official kanji list; these are the commonly-cited textbook core sets. Tap a kanji for details, long-press to practise writing it.'),
         _LevelFilter(_level, (v) => setState(() => _level = v)),
         Expanded(
           child: items.isEmpty
@@ -1125,40 +1227,69 @@ class _KanjiState extends State<_KanjiList> {
                     final k = items[i];
                     return Card(
                       child: InkWell(
+                        onLongPress: () => _openWriting(context, k.char),
                         onTap: () => showDialog<void>(
                           context: context,
-                          builder: (_) => AlertDialog(
+                          builder: (dialogContext) => AlertDialog(
                             title: Text(
                               k.char,
                               style: const TextStyle(fontSize: 48),
                             ),
-                            content: Text(
-                              'On-yomi: ${k.onYomi}\nKun-yomi: ${k.kunYomi}\n'
-                              'සිංහල: ${k.si}\nEnglish: ${k.en}\nExamples: ${k.examples}\n'
-                              'Level (starter grouping): ${k.level}\n\n'
-                              'Stroke-order data requires a licensed dataset — not included in v0.1.',
+                            content: SingleChildScrollView(
+                              child: Text(
+                                'On-yomi: ${k.onYomi}\nKun-yomi: ${k.kunYomi}\n'
+                                'සිංහල: ${k.si}\nEnglish: ${k.en}\n'
+                                'උදාහරණ වචනය Example word: ${k.examples}\n'
+                                'Level: ${k.level}',
+                              ),
                             ),
                             actions: [
                               TextButton(
-                                onPressed: () => Navigator.pop(context),
-                                child: const Text('OK'),
+                                onPressed: () =>
+                                    Navigator.pop(dialogContext),
+                                child: const Text('Close'),
+                              ),
+                              FilledButton.icon(
+                                icon: const Icon(Icons.edit, size: 18),
+                                label: const Text('Write / Practice'),
+                                onPressed: () {
+                                  Navigator.pop(dialogContext);
+                                  _openWriting(context, k.char);
+                                },
                               ),
                             ],
                           ),
                         ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(k.char, style: const TextStyle(fontSize: 32, height: 1.1)),
-                                Text(k.si, style: const TextStyle(fontSize: 11, height: 1.2), maxLines: 1),
-                              ],
+                        child: Stack(
+                          children: [
+                            Positioned(
+                              top: 4,
+                              right: 4,
+                              child: Icon(
+                                Icons.edit,
+                                size: 13,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.outline,
+                              ),
                             ),
-                          ),
+                            Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(4),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Text(k.char, style: const TextStyle(fontSize: 32, height: 1.1)),
+                                      Text(k.si, style: const TextStyle(fontSize: 11, height: 1.2), maxLines: 1),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     );
@@ -1515,6 +1646,177 @@ class _QuizState extends ConsumerState<_Quiz> {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// Syllabus checklist: what the app actually contains per level versus
+/// the commonly-cited cumulative JLPT targets. Honest by design — a bar
+/// below 100% means content is still missing, not that it is hidden.
+class _Syllabus extends StatelessWidget {
+  const _Syllabus();
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+      children: [
+        _notice(
+          context,
+          'JLPT publishes no official vocabulary, kanji or grammar list. '
+          'Targets below are the commonly-cited cumulative textbook '
+          'figures (vocabulary ~800 for N5, ~1500 through N4; grammar '
+          '~100/~180; kanji ~100/~300). Counts are the real items in '
+          'this app. Adjectives and verbs are part of vocabulary, so '
+          'they have no separate target.',
+        ),
+        for (final s in syllabusChecklist()) _levelCard(context, s),
+      ],
+    );
+  }
+
+  Widget _levelCard(BuildContext context, SyllabusLevel s) {
+    final cumulative = s.level == 'N5' ? '' : ' (N5+N4 cumulative)';
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'JLPT ${s.level} syllabus',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 12),
+            _row(
+              context,
+              'Vocabulary$cumulative',
+              s.cumulativeVocab,
+              s.vocabTarget,
+              detail: s.level == 'N5' ? null : '${s.level} alone: ${s.vocab}',
+            ),
+            _subsetRow(context, 'Adjectives', s.adjectives, s.vocab),
+            _subsetRow(context, 'Verbs', s.verbs, s.vocab),
+            _row(
+              context,
+              'Grammar$cumulative',
+              s.cumulativeGrammar,
+              s.grammarTarget,
+              detail: s.level == 'N5' ? null : '${s.level} alone: ${s.grammar}',
+            ),
+            _row(
+              context,
+              'Kanji$cumulative',
+              s.cumulativeKanji,
+              s.kanjiTarget,
+              detail: s.level == 'N5' ? null : '${s.level} alone: ${s.kanji}',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _row(
+    BuildContext context,
+    String label,
+    int count,
+    int target, {
+    String? detail,
+  }) {
+    final pct = target == 0 ? 0 : (count / target * 100).round();
+    final done = count >= target;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                done ? Icons.check_circle : Icons.radio_button_unchecked,
+                size: 20,
+                color: done
+                    ? Colors.green
+                    : Theme.of(context).colorScheme.outline,
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Text(label)),
+              Flexible(
+                child: Text(
+                  '$count / ~$target ($pct%)',
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          if (detail != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 28, top: 2),
+              child: Text(detail, style: const TextStyle(fontSize: 12)),
+            ),
+          const SizedBox(height: 6),
+          LinearProgressIndicator(
+            value: target == 0 ? 0 : (count / target).clamp(0.0, 1.0),
+            minHeight: 8,
+            borderRadius: BorderRadius.circular(999),
+            semanticsLabel: '$label: $count of about $target',
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Adjectives/verbs: count plus their share of this level's vocabulary
+  /// (no separate commonly-cited target exists to measure against).
+  Widget _subsetRow(
+    BuildContext context,
+    String label,
+    int count,
+    int vocabTotal,
+  ) {
+    final pct = vocabTotal == 0 ? 0 : (count / vocabTotal * 100).round();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.radio_button_unchecked,
+                size: 20,
+                color: Theme.of(context).colorScheme.outline,
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Text('$label (in vocabulary)')),
+              Text(
+                '$count',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 28, top: 2),
+            child: Text(
+              '$pct% of this level\'s vocabulary; no separate target',
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+          const SizedBox(height: 6),
+          LinearProgressIndicator(
+            value: vocabTotal == 0 ? 0 : (count / vocabTotal).clamp(0.0, 1.0),
+            minHeight: 8,
+            borderRadius: BorderRadius.circular(999),
+            semanticsLabel: '$label: $count',
+          ),
+        ],
+      ),
     );
   }
 }
