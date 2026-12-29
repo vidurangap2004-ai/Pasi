@@ -139,3 +139,5 @@ live features, optional free keys/permissions above. No paid accounts.
   SI/EN/JA search, smart suggestions while typing, recent/favorites,
   custom photo stickers, sent in Nostr chat as [sticker:id] rendered
   locally on both sides, sticker notes in Planner.
+
+CI rebuild trigger 2026-12-29.
