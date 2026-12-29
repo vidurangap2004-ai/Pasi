@@ -129,7 +129,7 @@ class ControlCenter {
   final DateTime Function() _now;
   final Future<void> Function(Duration) _delay;
 
-  static const appVersion = '1.0.0+15';
+  static const appVersion = '1.1.0+16';
   static const errorLogKey = 'cc_error_log';
   static const queueKey = 'cc_offline_queue';
   static const reportQueueKey = 'cc_report_queue';

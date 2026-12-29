@@ -231,6 +231,7 @@ enum SiIntent {
   tasks,
   dateTime,
   studyWord,
+  translation,
   studyProgress,
   documents,
   howTo,
@@ -274,7 +275,8 @@ SiIntent detectSiIntent(String q) {
   if (has(['ලේඛන', 'document', 'කල් ඉකුත්', 'passport', 'විසා'])) {
     return SiIntent.documents;
   }
-  if (has(['වචනයක්', 'වචනය', 'තේරුම', 'කියන්නේ කොහොමද', 'word'])) {
+  if (isTranslationQuestion(q)) return SiIntent.translation;
+  if (has(['වචනයක්', 'වචනය', 'තේරුම', 'word'])) {
     return SiIntent.studyWord;
   }
   if (has(['ජපන්', 'අධ්‍යාපන', 'පාඩම්', 'study', 'japanese'])) {
@@ -283,4 +285,73 @@ SiIntent detectSiIntent(String q) {
   if (has(['සාරාංශ', 'summary', 'අද දවස'])) return SiIntent.summary;
   if (howToAnswerSi(q) != null) return SiIntent.howTo;
   return SiIntent.unknown;
+}
+
+
+/// True for "how do you say X in Japanese" style questions (Sinhala,
+/// Singlish or English). These must NEVER be answered with study stats.
+bool isTranslationQuestion(String q) {
+  final lower = q.toLowerCase();
+  const markers = [
+    'ජපන්වලින්', 'ජපන් වලින්', 'ජපන් භාෂාවෙන්', 'කියන්නෙ කොහොමද',
+    'කියන්නේ කොහොමද', 'කියන්නෙ', 'කියන්නේ', 'කොහොමද කියන්නේ',
+    'how do you say', 'how to say', 'in japanese', 'translate',
+    'japan walin', 'japanwalin', 'kiyanna kohomada',
+  ];
+  return markers.any((m) => q.contains(m) || lower.contains(m));
+}
+
+/// Extracts the phrase the user wants translated, or null.
+String? translationPhrase(String q) {
+  var s = q.trim();
+  for (final m in [
+    'ජපන්වලින් කොහොමද', 'ජපන් වලින් කොහොමද', 'ජපන් භාෂාවෙන් කොහොමද',
+    'කියන්නෙ කොහොමද', 'කියන්නේ කොහොමද', 'කියන්නෙ', 'කියන්නේ',
+    'කොහොමද කියන්නේ', 'ජපන්වලින්', 'ජපන් වලින්', 'ජපන් භාෂාවෙන්',
+    'how do you say', 'how to say', 'in japanese', 'translate',
+  ]) {
+    s = s.replaceAll(m, ' ');
+    s = s.replaceAll(m.toLowerCase(), ' ');
+  }
+  s = s.replaceAll(RegExp(r'[?？。.,!]'), ' ').trim();
+  s = s.replaceAll(RegExp(r'\s+'), ' ');
+  return s.isEmpty ? null : s;
+}
+
+/// On-device translation answers for common Sinhala phrases/verbs.
+/// Returns null when unknown (caller should ask the AI provider,
+/// never fall back to study statistics).
+String? translationAnswerSi(String q) {
+  final phrase = translationPhrase(q);
+  if (phrase == null) return null;
+  const known = <String, String>{
+    'ජීවන් වෙනවා': '生きる（いきる, ikiru）= ජීවත් වෙනවා (ජීවිතය තියෙනවා).\n'
+        'දෛනික ජීවිතය ගත කරනවා නම්: 生活する（せいかつする, seikatsu suru）.\n'
+        'උදා: 日本で生活しています。(Nihon de seikatsu shite imasu) = මම ජපානයේ ජීවත් වෙනවා.',
+    'ජීවත් වෙනවා': '生きる（いきる, ikiru）= ජීවත් වෙනවා.\n'
+        '生活する（せいかつする, seikatsu suru）= දෛනික ජීවිතය ගත කරනවා.\n'
+        'උදා: 日本で生活しています。(Nihon de seikatsu shite imasu) = මම ජපානයේ ජීවත් වෙනවා.',
+    'ජීවිතය': '生活（せいかつ, seikatsu）= ජීවිතය / දෛනික ජීවිතය. 命（いのち, inochi）= පණ / ජීවිතය.',
+    'වැඩ කරනවා': '働く（はたらく, hataraku）= වැඩ කරනවා. 仕事をする（しごとをする）= රැකියාව කරනවා.',
+    'කනවා': '食べる（たべる, taberu）= කනවා.',
+    'බොනවා': '飲む（のむ, nomu）= බොනවා.',
+    'යනවා': '行く（いく, iku）= යනවා.',
+    'එනවා': '来る（くる, kuru）= එනවා.',
+    'ඉගෙන ගන්නවා': '勉強する（べんきょうする, benkyou suru）= ඉගෙන ගන්නවා.',
+    'නිදාගන්නවා': '寝る（ねる, neru）= නිදාගන්නවා.',
+    'ආදරය': '愛（あい, ai）= ආදරය. 好き（すき, suki）= කැමතියි.',
+    'ස්තූතියි': 'ありがとう（arigatou）= ස්තූතියි.',
+    'සමාවෙන්න': 'すみません（sumimasen）= සමාවෙන්න.',
+    'ගෙදර': '家（いえ, ie）= ගෙදර.',
+    'වතුර': '水（みず, mizu）= වතුර.',
+    'කෑම': '食べ物（たべもの, tabemono）= කෑම. ご飯（ごはん, gohan）= බත / කෑම වේල.',
+    'මුදල්': 'お金（おかね, okane）= මුදල්.',
+    'යාළුවා': '友達（ともだち, tomodachi）= යාළුවා.',
+    'පාසල': '学校（がっこう, gakkou）= පාසල.',
+    'රැකියාව': '仕事（しごと, shigoto）= රැකියාව / වැඩය.',
+  };
+  for (final e in known.entries) {
+    if (phrase.contains(e.key)) return '🇯🇵 ${e.value}';
+  }
+  return null;
 }

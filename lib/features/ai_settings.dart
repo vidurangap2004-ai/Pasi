@@ -164,7 +164,7 @@ class _AiState extends ConsumerState<AiScreen> {
       body: Column(
         children: [
           ListTile(
-            leading: MiraMascot(size: 52, alive: true, thinking: _typing, celebrate: _celebrate),
+            leading: MiraMascot(size: 72, alive: true, thinking: _typing, celebrate: _celebrate),
             title: Text('Mira — ${app.l.t('ai')}'),
             subtitle: Text(
               _typing ? 'Mira is thinking…' : 'App AI · $_lastProvider',
@@ -205,7 +205,7 @@ class _AiState extends ConsumerState<AiScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const MiraMascot(size: 36, alive: true, thinking: true),
+                            const MiraMascot(size: 48, alive: true, thinking: true),
                             const SizedBox(width: 8),
                             Text(
                               app.l.tr(
@@ -819,7 +819,24 @@ class _AiState extends ConsumerState<AiScreen> {
         'App AI (on-device)',
       );
     }
-    if (detectSiIntent(q) != SiIntent.unknown ||
+    if (detectSiIntent(q) == SiIntent.translation) {
+      final direct = translationAnswerSi(q);
+      if (direct != null) return (direct, 'App AI (on-device)');
+      final phrase = translationPhrase(q);
+      if (phrase != null) {
+        final words = searchStarterVocab(phrase);
+        if (words.isNotEmpty) {
+          final v = words.first;
+          return (
+            '🇯🇵 ${v.word} (${v.reading}, ${v.romaji})\n'
+                'සිංහල තේරුම: ${v.si}\nඋදාහරණය: ${v.example}',
+            'App AI (on-device)',
+          );
+        }
+      }
+      // Unknown phrase: fall through to the AI provider chain below.
+      // Never answer a translation question with study statistics.
+    } else if (detectSiIntent(q) != SiIntent.unknown ||
         has(['මුදල්', 'finance', 'money', 'වියදම්', 'කාර්ය', 'task'])) {
       return (await _onDeviceFallback(app, q), 'App AI (on-device)');
     }
@@ -956,6 +973,21 @@ class _AiState extends ConsumerState<AiScreen> {
     final now = DateTime.now();
     final intent = detectSiIntent(q);
     switch (intent) {
+      case SiIntent.translation:
+        final direct = translationAnswerSi(q);
+        if (direct != null) return direct;
+        final phrase = translationPhrase(q);
+        if (phrase != null) {
+          final words = searchStarterVocab(phrase);
+          if (words.isNotEmpty) {
+            final v = words.first;
+            return '🇯🇵 ${v.word} (${v.reading}, ${v.romaji})\n'
+                'සිංහල තේරුම: ${v.si}\nඋදාහරණය: ${v.example}';
+          }
+        }
+        return 'ඒ වචනය මට තවම හරියටම කියන්න බැහැ 🌸 '
+            'Study → Dictionary එකේ හොයලා බලන්න, නැත්නම් internet තියෙන වෙලාවක ආයෙ අසන්න — '
+            'එතකොට AI එකෙන් උත්තරය ගේන්නම්.';
       case SiIntent.phrase:
         return japanesePhraseAnswerSi(q)!;
       case SiIntent.thanks:

@@ -20,21 +20,35 @@ import 'package:video_player/video_player.dart';
 
 const levels = ['N5', 'N4'];
 
-class StudyScreen extends ConsumerWidget {
+class StudyScreen extends StatefulWidget {
   const StudyScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  State<StudyScreen> createState() => _StudyScreenState();
+}
+
+class _StudyScreenState extends State<StudyScreen> {
+  int _tab = 0;
+  void _go(int i) => setState(() => _tab = i);
+  @override
+  Widget build(BuildContext context) {
+    // Tab indexes: 0 Home, 1 Dictionary, 2 Kana, 3 Vocab, 4 Grammar,
+    // 5 Adjectives, 6 Verbs, 7 Kanji, 8 Flashcards, 9 Quiz,
+    // 10 Progress, 11 Online, 12 Writing, 13 Focus.
     return Column(
       children: [
         const _StudyHero(),
         Expanded(
           child: TabbedModule(
+            key: ValueKey(_tab),
+            initialIndex: _tab,
             tabs: [
+              ('Home', _StudyHome(onGo: _go)),
               ('Dictionary', const DictionaryScreen()),
               ('Kana', const _Kana()),
               ('Vocab', const _VocabList()),
               ('Grammar', const _GrammarLessons()),
               ('Adjectives', const _Adjectives()),
+              ('Verbs', const _Verbs()),
               ('Kanji', const _KanjiList()),
               ('Flashcards', const _Flashcards()),
               ('Quiz', const _Quiz()),
@@ -44,6 +58,346 @@ class StudyScreen extends ConsumerWidget {
               ('Focus', const PomodoroScreen()),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Study home like the reference: hero photo, progress ring, colourful
+/// tiles, quick study and recent lessons. All data is real local data.
+class _StudyHome extends ConsumerWidget {
+  const _StudyHome({required this.onGo});
+  final void Function(int) onGo;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final app = ref.watch(appStateProvider);
+    final total = grammarLessons.length + vocabData.length + kanjiData.length;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(24),
+          child: Stack(
+            children: [
+              Image.asset(
+                'assets/images/study_hero.webp',
+                height: 150,
+                width: double.infinity,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => Container(
+                  height: 150,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [Color(0xFF1D3A4A), Color(0xFF7FB069)],
+                    ),
+                  ),
+                ),
+              ),
+              Container(
+                height: 150,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.55),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+              const Positioned(
+                left: 16,
+                bottom: 14,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'がんばってください！',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      '(Ganbatte kudasai!) “You can do it!”',
+                      style: TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                FutureBuilder<List<Map<String, Object?>>>(
+                  future: app.db?.list('study_progress') ??
+                      Future.value(const []),
+                  builder: (context, snap) {
+                    final studied = snap.data?.length ?? 0;
+                    final pct = total == 0
+                        ? 0.0
+                        : (studied / total).clamp(0.0, 1.0);
+                    return SizedBox(
+                      width: 76,
+                      height: 76,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          CircularProgressIndicator(
+                            value: pct,
+                            strokeWidth: 8,
+                            backgroundColor: Theme.of(
+                              context,
+                            ).colorScheme.surfaceContainerHighest,
+                          ),
+                          Center(
+                            child: Text(
+                              '${(pct * 100).round()}%',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Your Study Progress',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        'N5 → N4 · ${grammarLessons.length} grammar lessons · '
+                        '${kanjiData.length} kanji · ${vocabData.length} words',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      const SizedBox(height: 8),
+                      FilledButton.icon(
+                        onPressed: () => onGo(4),
+                        icon: const Icon(Icons.play_arrow, size: 18),
+                        label: const Text('Continue'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            _tile(context, 'あ', 'Hiragana', const Color(0xFFE5484D), 2),
+            _tile(context, 'ア', 'Katakana', const Color(0xFF3E7CB1), 2),
+            _tile(context, '漢', 'Kanji', const Color(0xFFD9A441), 7),
+            _tile(context, '📖', 'Vocabulary', const Color(0xFF8E5EA2), 3),
+            _tile(context, '文', 'Grammar', const Color(0xFF2F9E44), 4),
+          ],
+        ),
+        const SizedBox(height: 18),
+        const Text(
+          '⚡ Quick Study',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            _quick(context, 'JLPT N5', 'Basic Level', 4),
+            _quick(context, 'JLPT N4', 'Intermediate', 4),
+            _quick(context, 'JLPT N3', 'Coming soon', null),
+          ],
+        ),
+        const SizedBox(height: 18),
+        const Text(
+          'Recent Lessons',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        for (final g in grammarLessons.take(5))
+          Card(
+            child: ListTile(
+              leading: const CircleAvatar(child: Icon(Icons.menu_book)),
+              title: Text('${g.title} · ${g.level}'),
+              subtitle: Text('${g.pattern} — ${g.meaningEn}'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => onGo(4),
+            ),
+          ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.style, size: 18),
+              label: const Text('Flashcards'),
+              onPressed: () => onGo(8),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.quiz, size: 18),
+              label: const Text('Quiz'),
+              onPressed: () => onGo(9),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.search, size: 18),
+              label: const Text('Dictionary'),
+              onPressed: () => onGo(1),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.translate, size: 18),
+              label: const Text('Adjectives'),
+              onPressed: () => onGo(5),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.swap_horiz, size: 18),
+              label: const Text('Verbs'),
+              onPressed: () => onGo(6),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _tile(
+    BuildContext context,
+    String glyph,
+    String label,
+    Color color,
+    int tab,
+  ) {
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: Material(
+          color: color,
+          borderRadius: BorderRadius.circular(18),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: () => onGo(tab),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 2),
+              child: Column(
+                children: [
+                  Text(
+                    glyph,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _quick(
+    BuildContext context,
+    String title,
+    String sub,
+    int? tab,
+  ) {
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: Card(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: tab == null ? null : () => onGo(tab),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.auto_stories),
+                  Text(
+                    title,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  Text(sub, style: const TextStyle(fontSize: 11)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Verb conjugation lessons + tables (groups, masu/te/nai/ta/potential).
+class _Verbs extends StatelessWidget {
+  const _Verbs();
+  static const _rows = [
+    ('書く kaku (Group 1)', '書きます', '書いて', '書かない', '書いた', '書ける'),
+    ('飲む nomu (Group 1)', '飲みます', '飲んで', '飲まない', '飲んだ', '飲める'),
+    ('話す hanasu (Group 1)', '話します', '話して', '話さない', '話した', '話せる'),
+    ('行く iku (exception)', '行きます', '行って', '行かない', '行った', '行ける'),
+    ('食べる taberu (Group 2)', '食べます', '食べて', '食べない', '食べた', '食べられる'),
+    ('見る miru (Group 2)', '見ます', '見て', '見ない', '見た', '見られる'),
+    ('する suru (irregular)', 'します', 'して', 'しない', 'した', 'できる'),
+    ('来る kuru (irregular)', '来ます', '来て', '来ない', '来た', '来られる'),
+  ];
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        _notice(
+          context,
+          'Verb groups: Group 1 (u-verbs) change the last sound; '
+          'Group 2 (ru-verbs) drop る; する and 来る are irregular. '
+          'Te-form rules: う・つ・る→って, む・ぶ・ぬ→んで, く→いて, '
+          'ぐ→いで, す→して. Exception: 行く→行って.',
+        ),
+        for (final r in _rows)
+          Card(
+            child: ExpansionTile(
+              title: Text(r.$1),
+              subtitle: Text('ます: ${r.$2} · て: ${r.$3}'),
+              children: [
+                ListTile(
+                  title: Text(
+                    'Polite (masu): ${r.$2}\nTe-form: ${r.$3}\n'
+                    'Negative (nai): ${r.$4}\nPast (ta): ${r.$5}\n'
+                    'Potential (can): ${r.$6}',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        _notice(
+          context,
+          'Keiyoushi reminder: i-adjectives 高い→高くない→高かった; '
+          'na-adjectives 静か→静かじゃない→静かだった. '
+          'Full adjective tables are in the Adjectives tab.',
         ),
       ],
     );
@@ -732,6 +1086,7 @@ class _KanjiState extends State<_KanjiList> {
         .toList();
     return Column(
       children: [
+        _notice(context, 'Core kanji list: N5 ${kanjiData.where((k) => k.level == 'N5').length} + N4 ${kanjiData.where((k) => k.level == 'N4').length} more. JLPT has no official kanji list; these are the commonly-cited textbook core sets.'),
         _LevelFilter(_level, (v) => setState(() => _level = v)),
         Expanded(
           child: items.isEmpty
@@ -851,19 +1206,46 @@ class _FlashState extends ConsumerState<_Flashcards> {
   int _index = 0;
   bool _show = false;
   bool _grading = false;
+  String _deck = 'Vocab'; // Vocab | Kanji | Grammar
+  List<(String, String, String, String)> get _cards => switch (_deck) {
+    'Kanji' => [
+      for (final k in kanjiData)
+        (k.char, '${k.onYomi} · ${k.kunYomi}', '${k.si} · ${k.en}', k.examples),
+    ],
+    'Grammar' => [
+      for (final g in grammarLessons)
+        (g.pattern, g.title, '${g.meaningSi} · ${g.meaningEn}', g.exampleJp),
+    ],
+    _ => [
+      for (final v in vocabData)
+        (v.word, '${v.reading} · ${v.romaji}', '${v.si} · ${v.en}', v.example),
+    ],
+  };
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
-    if (vocabData.isEmpty) {
-      return _empty(context, app.l.t('noData'));
-    }
-    final v = vocabData[_index % vocabData.length];
+    final cards = _cards;
+    if (cards.isEmpty) return _empty(context, app.l.t('noData'));
+    final card = cards[_index % cards.length];
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text(
-          '${app.l.tr('කාඩ්පත', 'Card', 'カード')} ${(_index % vocabData.length) + 1} / ${vocabData.length} · ${v.level}',
+        SegmentedButton<String>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: 'Vocab', label: Text('Vocab')),
+            ButtonSegment(value: 'Kanji', label: Text('Kanji')),
+            ButtonSegment(value: 'Grammar', label: Text('Grammar')),
+          ],
+          selected: {_deck},
+          onSelectionChanged: (v) => setState(() {
+            _deck = v.first;
+            _index = 0;
+            _show = false;
+          }),
         ),
+        const SizedBox(height: 10),
+        Text('Card ${(_index % cards.length) + 1} / ${cards.length} · $_deck'),
         Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(28),
@@ -889,35 +1271,59 @@ class _FlashState extends ConsumerState<_Flashcards> {
                 padding: const EdgeInsets.all(32),
                 child: Column(
                   children: [
-                    Text(
-                      v.word,
-                      style: const TextStyle(
-                        fontSize: 44,
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    if (_show) ...[
-                      Text(
-                        '${v.reading} · ${v.romaji}',
-                        style: const TextStyle(color: Color(0xFFD9F7C6)),
-                      ),
-                      Text(
-                        '${v.si} · ${v.en}',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          color: Colors.white,
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 350),
+                      transitionBuilder: (child, anim) => AnimatedBuilder(
+                        animation: anim,
+                        builder: (_, _) => Transform(
+                          alignment: Alignment.center,
+                          transform: Matrix4.identity()
+                            ..setEntry(3, 2, 0.001)
+                            ..rotateY((1 - anim.value) * 1.57),
+                          child: child,
                         ),
                       ),
-                      Text(
-                        v.example,
-                        style: const TextStyle(color: Colors.white70),
+                      child: Column(
+                        key: ValueKey('$_deck-$_index-$_show'),
+                        children: [
+                          Text(
+                            card.$1,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 40,
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          if (_show) ...[
+                            Text(
+                              card.$2,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Color(0xFFD9F7C6),
+                              ),
+                            ),
+                            Text(
+                              card.$3,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                color: Colors.white,
+                              ),
+                            ),
+                            Text(
+                              card.$4,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.white70),
+                            ),
+                          ] else
+                            const Text(
+                              'Tap to reveal',
+                              style: TextStyle(color: Colors.white70),
+                            ),
+                        ],
                       ),
-                    ] else
-                      Text(
-                        app.l.tr('පෙන්වීමට ඔබන්න', 'Tap to reveal', 'タップして表示'),
-                        style: const TextStyle(color: Colors.white70),
-                      ),
+                    ),
                   ],
                 ),
               ),
@@ -930,15 +1336,15 @@ class _FlashState extends ConsumerState<_Flashcards> {
           runSpacing: 8,
           children: [
             FilledButton.tonal(
-              onPressed: _grading || !_show ? null : () => _grade(app, v, 0),
+              onPressed: _grading || !_show ? null : () => _grade(app, card, 0),
               child: Text(app.l.tr('නැවත', 'Again', 'もう一度')),
             ),
             FilledButton(
-              onPressed: _grading || !_show ? null : () => _grade(app, v, 1),
+              onPressed: _grading || !_show ? null : () => _grade(app, card, 1),
               child: Text(app.l.tr('හොඳයි', 'Good', '良い')),
             ),
             FilledButton.tonal(
-              onPressed: _grading || !_show ? null : () => _grade(app, v, 2),
+              onPressed: _grading || !_show ? null : () => _grade(app, card, 2),
               child: Text(app.l.tr('පහසුයි', 'Easy', '簡単')),
             ),
           ],
@@ -959,17 +1365,27 @@ class _FlashState extends ConsumerState<_Flashcards> {
     );
   }
 
-  Future<void> _grade(AppState app, Vocab v, int quality) async {
+  Future<void> _grade(
+    AppState app,
+    (String, String, String, String) card,
+    int quality,
+  ) async {
     if (_grading) return;
     setState(() => _grading = true);
     try {
-      await _recordReview(app, 'vocab:${v.word}', 'vocab', v.level, quality);
+      await _recordReview(
+        app,
+        '${_deck.toLowerCase()}:${card.$1}',
+        _deck.toLowerCase(),
+        'N5',
+        quality,
+      );
     } catch (_) {
       // Still advance; progress recording is best-effort offline.
     }
     if (!mounted) return;
     setState(() {
-      _index = (_index + 1) % vocabData.length;
+      _index = (_index + 1) % _cards.length;
       _show = false;
       _grading = false;
     });

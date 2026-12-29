@@ -665,8 +665,9 @@ class _State extends ConsumerState<GenericModuleScreen> {
 
 /// Tabbed container for modules with several record types.
 class TabbedModule extends StatefulWidget {
-  const TabbedModule({super.key, required this.tabs});
+  const TabbedModule({super.key, required this.tabs, this.initialIndex = 0});
   final List<(String, Widget)> tabs;
+  final int initialIndex;
   @override
   State<TabbedModule> createState() => _TabbedModuleState();
 }
@@ -680,8 +681,9 @@ class _TabbedModuleState extends State<TabbedModule>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: widget.tabs.length, vsync: this);
-    _pages = PageController();
+    _index = widget.initialIndex.clamp(0, widget.tabs.length - 1);
+    _tabs = TabController(length: widget.tabs.length, vsync: this, initialIndex: _index);
+    _pages = PageController(initialPage: _index);
   }
 
   @override
