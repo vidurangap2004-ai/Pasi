@@ -8,6 +8,7 @@ import '../core/app_state.dart';
 import '../core/l10n.dart';
 import '../core/integrations.dart';
 import '../core/logic.dart';
+import 'generic_module.dart' show disposeControllersLater;
 
 /// Settings → Integrations / ඒකාබද්ධතා.
 /// Keyless public APIs work immediately. Key-based services use the user's
@@ -262,7 +263,7 @@ class _State extends ConsumerState<IntegrationsScreen> {
       ),
     );
     final value = ctrl.text.trim();
-    ctrl.dispose();
+    disposeControllersLater([ctrl]);
     if (ok == true && value.isNotEmpty) {
       try {
         await SecureKeys.set(storageKey, value);

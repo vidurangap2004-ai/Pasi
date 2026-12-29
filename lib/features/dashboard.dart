@@ -942,7 +942,10 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      Container(
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 18,
                           vertical: 11,
@@ -969,6 +972,7 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                               color: _onLime,
                             ),
                           ],
+                        ),
                         ),
                       ),
                     ],

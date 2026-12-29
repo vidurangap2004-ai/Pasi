@@ -113,7 +113,7 @@ List<SmartInsight> smartInsights({
     if (due == null) continue;
     final days = daysUntil(due, now);
     if (days >= 0 && days <= 14) {
-      billsTotal += (b['amount'] as num?)?.toDouble() ?? 0;
+      billsTotal += finiteAmount(b['amount']);
       billsCount++;
     }
   }
@@ -189,13 +189,16 @@ List<SmartInsight> smartInsights({
   }).toList()..sort((a, b) => '${a['start_at']}'.compareTo('${b['start_at']}'));
   if (upcomingShifts.isNotEmpty) {
     final next = upcomingShifts.first;
-    final start = DateTime.parse('${next['start_at']}');
+    final start = DateTime.tryParse('${next['start_at']}');
+    if (start == null) return out;
     var leaveBy = '';
     for (final r in routes) {
       final extra = '${r['extra'] ?? ''}';
       final match = RegExp(r'"duration"\s*:\s*"?(\d+)').firstMatch(extra);
       if (match != null) {
-        final mins = int.parse(match.group(1)!);
+        // tryParse: a huge digit run in stored route JSON overflows
+        // int.parse and would crash the insight builder.
+        final mins = (int.tryParse(match.group(1)!) ?? 0).clamp(0, 1440);
         final leave = start.subtract(Duration(minutes: mins + 10));
         leaveBy =
             ' සුරකින ලද මාර්ගය අනුව ${fmtTime(leave)} ට පිටත් වන්න (විනාඩි $mins + 10 buffer).';
@@ -278,7 +281,7 @@ bool looksLikeDuplicate(
     if ('${t['title'] ?? ''}'.toLowerCase() != title.trim().toLowerCase()) {
       continue;
     }
-    if (((t['amount'] as num?)?.toDouble() ?? 0) != amount) continue;
+    if (finiteAmount(t['amount']) != amount) continue;
     final d = DateTime.tryParse('${t['date'] ?? ''}');
     if (d != null && d.difference(date).inDays.abs() <= 3) return true;
   }
@@ -292,7 +295,7 @@ List<double> frequentAmounts(
 }) {
   final counts = <double, int>{};
   for (final t in transactions) {
-    final amt = (t['amount'] as num?)?.toDouble() ?? 0;
+    final amt = finiteAmount(t['amount']);
     if (amt > 0) counts[amt] = (counts[amt] ?? 0) + 1;
   }
   return (counts.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))

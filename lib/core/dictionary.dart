@@ -79,7 +79,7 @@ class DictEntry {
         .where((e) => e.isNotEmpty)
         .toList(),
     common: r['common'] == 1,
-    sinhala: r['sinhala'] as String?,
+    sinhala: r['sinhala'] is String ? r['sinhala'] as String : null,
     source: '${r['source'] ?? 'jmdict'}',
   );
 }
@@ -89,7 +89,7 @@ class DictEntry {
 /// pack index. Duplicate forms/POS/glosses are de-duplicated in order.
 DictEntry? parseJmdictWord(Map<String, Object?> w) {
   List<Map> maps(Object? v) =>
-      ((v as List?) ?? const []).whereType<Map>().toList();
+      (v is List ? v : const []).whereType<Map>().toList();
   List<String> texts(Object? v) {
     final seen = <String>{};
     return [
@@ -112,7 +112,7 @@ DictEntry? parseJmdictWord(Map<String, Object?> w) {
   final seenGloss = <String>{};
   for (final sense in maps(w['sense'])) {
     pos.addAll(
-      ((sense['partOfSpeech'] as List?) ?? const [])
+      (sense['partOfSpeech'] is List ? sense['partOfSpeech'] as List : const [])
           .map((e) => '$e'.trim())
           .where((e) => e.isNotEmpty),
     );
@@ -177,7 +177,10 @@ const dictPackOptions = <DictPackOption>[
 /// Picks the right jmdict-simplified release asset name, or null.
 /// The full pack must not accidentally match the common or
 /// with-examples assets, which share the `jmdict-eng-` prefix area.
-String? pickJmdictAssetName(Iterable<String> names, {required bool commonOnly}) {
+String? pickJmdictAssetName(
+  Iterable<String> names, {
+  required bool commonOnly,
+}) {
   for (final name in names) {
     if (!name.endsWith('.json.zip')) continue;
     if (commonOnly) {
@@ -294,8 +297,7 @@ int dictMatchScore(DictEntry e, String rawQuery) {
       (e.sinhala ?? '').startsWith(rawQuery.trim())) {
     return 3;
   }
-  if (forms.any((f) => f.contains(q)) ||
-      e.romaji.toLowerCase().contains(q)) {
+  if (forms.any((f) => f.contains(q)) || e.romaji.toLowerCase().contains(q)) {
     return 4;
   }
   if (glosses.any((g) => g.contains(q)) ||
@@ -580,12 +582,15 @@ class DictionaryDb {
 
   Future<int> entryCount() async {
     final r = await db.rawQuery('SELECT COUNT(*) AS c FROM entries');
-    return (r.first['c'] as num?)?.round() ?? 0;
+    return r.isEmpty || r.first['c'] is! num
+        ? 0
+        : (r.first['c'] as num).round();
   }
 
   Future<String?> meta(String key) async {
     final r = await db.query('meta', where: 'key = ?', whereArgs: [key]);
-    return r.isEmpty ? null : r.first['value'] as String?;
+    if (r.isEmpty || r.first['value'] == null) return null;
+    return '${r.first['value']}';
   }
 
   Future<void> setMeta(String key, String value) async {
@@ -694,9 +699,9 @@ class DictionaryDb {
       );
     }
     final rel = (jsonDecode(relRes.body) as Map).cast<String, Object?>();
-    final assets = ((rel['assets'] as List?) ?? const []).map(
-      (e) => (e as Map).cast<String, Object?>(),
-    );
+    final assets = (rel['assets'] is List ? rel['assets'] as List : const [])
+        .whereType<Map>()
+        .map((e) => e.cast<String, Object?>());
     final wantedName = pickJmdictAssetName(
       assets.map((a) => '${a['name']}'),
       commonOnly: commonOnly,
@@ -706,7 +711,7 @@ class DictionaryDb {
     }
     final asset = assets.firstWhere((a) => '${a['name']}' == wantedName);
     final url = '${asset['browser_download_url']}';
-    final total = (asset['size'] as num?)?.toInt() ?? 0;
+    final total = asset['size'] is num ? (asset['size'] as num).toInt() : 0;
 
     final client = http.Client();
     try {
@@ -719,7 +724,10 @@ class DictionaryDb {
       await for (final chunk in streamed.stream) {
         bytes.addAll(chunk);
         if (total > 0) {
-          onProgress(bytes.length / total * 0.7, 'බාගත කරමින් Downloading');
+          onProgress(
+            (bytes.length / total * 0.7).clamp(0.0, 0.7),
+            'බාගත කරමින් Downloading',
+          );
         }
       }
       onProgress(0.75, 'විවෘත කරමින් Unzipping');
@@ -731,7 +739,7 @@ class DictionaryDb {
       final doc = (jsonDecode(
         utf8.decode(jsonFile.content as List<int>),
       ) as Map).cast<String, Object?>();
-      final words = ((doc['words'] as List?) ?? const [])
+      final words = (doc['words'] is List ? doc['words'] as List : const [])
           .whereType<Map>()
           .map((e) => e.cast<String, Object?>())
           .toList();
@@ -792,14 +800,19 @@ class ExampleSentence {
 }
 
 List<ExampleSentence> parseTatoeba(Map<String, Object?> json) {
-  final data = (json['data'] as List?) ?? const [];
+  final data = json['data'] is List ? json['data'] as List : const [];
   return data
+      .whereType<Map>()
       .map((e) {
-        final m = (e as Map).cast<String, Object?>();
+        final m = e.cast<String, Object?>();
         String? eng;
         String? sin;
-        for (final t in (m['translations'] as List?) ?? const []) {
-          final tr = (t as Map).cast<String, Object?>();
+        for (final t
+            in (m['translations'] is List
+                ? m['translations'] as List
+                : const [])) {
+          if (t is! Map) continue;
+          final tr = t.cast<String, Object?>();
           if (tr['lang'] == 'eng') eng ??= '${tr['text']}';
           if (tr['lang'] == 'sin') sin ??= '${tr['text']}';
         }

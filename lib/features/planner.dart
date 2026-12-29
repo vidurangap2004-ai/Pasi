@@ -8,7 +8,12 @@ import '../core/logic.dart';
 import '../core/notifications.dart';
 import 'clock_alarm.dart' show ClockScreen;
 import 'stickers.dart';
-import 'generic_module.dart' show confirmDialog, showSaveErrorSnack;
+import 'generic_module.dart'
+    show
+        confirmDialog,
+        disposeControllersLater,
+        parseStrictDate,
+        showSaveErrorSnack;
 
 const reminderOptions = <String, Duration>{
   '2 days before / දින 2කට පෙර': Duration(days: 2),
@@ -60,7 +65,7 @@ Map<String, Object?> buildTaskRow({
 }) => {
   'kind': kind,
   'title': title.trim(),
-  'category': category.trim(),
+  'category': category.trim().isEmpty ? 'Personal' : category.trim(),
   'priority': priority,
   'due_at': (dueAt == null || dueAt.trim().isEmpty) ? null : dueAt.trim(),
   'start_at': (startAt == null || startAt.trim().isEmpty)
@@ -85,6 +90,8 @@ class _State extends ConsumerState<PlannerScreen> {
   DateTime _anchor = DateTime.now();
   Future<List<Map<String, Object?>>>? _future;
   int _loadedRevision = -1;
+  // Double-tapping Add/a row used to stack two edit dialogs.
+  bool _editing = false;
 
   @override
   Widget build(BuildContext context) {
@@ -133,18 +140,22 @@ class _State extends ConsumerState<PlannerScreen> {
               ),
               onPressed: () => showStickerPicker(context, (id) async {
                 final now = DateTime.now();
-                await app.db!.insert('tasks', {
-                  'kind': 'note',
-                  'title': stickerMessage(id),
-                  'category': 'Sticker',
-                  'priority': 'low',
-                  'status': 'pending',
-                  'due_at':
-                      '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}',
-                  'recurrence': 'none',
-                  'reminder_offsets': '[]',
-                });
-                app.bump();
+                try {
+                  await app.db!.insert('tasks', {
+                    'kind': 'note',
+                    'title': stickerMessage(id),
+                    'category': 'Sticker',
+                    'priority': 'low',
+                    'status': 'pending',
+                    'due_at':
+                        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}',
+                    'recurrence': 'none',
+                    'reminder_offsets': '[]',
+                  });
+                  app.bump();
+                } catch (e) {
+                  if (context.mounted) showSaveErrorSnack(context, app, e);
+                }
               }),
             ),
           ),
@@ -317,14 +328,23 @@ class _State extends ConsumerState<PlannerScreen> {
                                     leading: Checkbox(
                                       value: isDone,
                                       onChanged: (v) async {
-                                        final id = r['id'];
-                                        if (id is! int) return;
-                                        await app.db!.update('tasks', id, {
-                                          'status': v == true
-                                              ? 'done'
-                                              : 'pending',
-                                        });
-                                        app.bump();
+                                        final rawId = r['id'];
+                                        final id = rawId is num
+                                            ? rawId.toInt()
+                                            : int.tryParse('${rawId ?? ''}');
+                                        if (id == null) return;
+                                        try {
+                                          await app.db!.update('tasks', id, {
+                                            'status': v == true
+                                                ? 'done'
+                                                : 'pending',
+                                          });
+                                          app.bump();
+                                        } catch (e) {
+                                          if (context.mounted) {
+                                            showSaveErrorSnack(context, app, e);
+                                          }
+                                        }
                                       },
                                     ),
                                     title: Text(
@@ -362,10 +382,20 @@ class _State extends ConsumerState<PlannerScreen> {
                                                 '${r['title'] ?? ''}',
                                               ) &&
                                               context.mounted) {
-                                            await app.deleteWithTrash(
-                                              'tasks',
-                                              r,
-                                            );
+                                            try {
+                                              await app.deleteWithTrash(
+                                                'tasks',
+                                                r,
+                                              );
+                                            } catch (e) {
+                                              if (context.mounted) {
+                                                showSaveErrorSnack(
+                                                  context,
+                                                  app,
+                                                  e,
+                                                );
+                                              }
+                                            }
                                           }
                                         }
                                       },
@@ -417,8 +447,11 @@ class _State extends ConsumerState<PlannerScreen> {
     AppState app,
     Map<String, Object?> task,
   ) async {
-    final taskId = task['id'];
-    if (taskId is! int || app.db == null) return;
+    final rawId = task['id'];
+    final taskId = rawId is num
+        ? rawId.toInt()
+        : int.tryParse('${rawId ?? ''}');
+    if (taskId == null || app.db == null) return;
     final granted = await NotificationService.requestPermission();
     final when = DateTime.now().add(const Duration(hours: 1));
     final ok =
@@ -433,12 +466,17 @@ class _State extends ConsumerState<PlannerScreen> {
           ),
           when: when,
         );
-    await app.db!.insert('reminders', {
-      'task_id': task['id'],
-      'remind_at': when.toIso8601String(),
-      'offset_label': 'snooze 1h',
-      'scheduled': ok ? 1 : 0,
-    });
+    try {
+      await app.db!.insert('reminders', {
+        'task_id': taskId,
+        'remind_at': when.toIso8601String(),
+        'offset_label': 'snooze 1h',
+        'scheduled': ok ? 1 : 0,
+      });
+    } catch (e) {
+      if (context.mounted) showSaveErrorSnack(context, app, e);
+      return;
+    }
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -466,15 +504,32 @@ class _State extends ConsumerState<PlannerScreen> {
     AppState app,
     Map<String, Object?>? existing,
   ) async {
+    if (_editing || app.db == null) return;
+    _editing = true;
+    try {
+      await _editInner(context, app, existing);
+    } finally {
+      _editing = false;
+    }
+  }
+
+  Future<void> _editInner(
+    BuildContext context,
+    AppState app,
+    Map<String, Object?>? existing,
+  ) async {
     if (app.db == null) return;
     final title = TextEditingController(text: '${existing?['title'] ?? ''}');
     final category = TextEditingController(
       text: '${existing?['category'] ?? 'Personal'}',
     );
     final note = TextEditingController(text: '${existing?['note'] ?? ''}');
+    // New plan defaults to tomorrow; editing a plan with no due date
+    // must not silently stamp tomorrow onto it when saved.
     final due = TextEditingController(
-      text:
-          '${existing?['due_at'] ?? fmtDate(DateTime.now().add(const Duration(days: 1)))}',
+      text: existing == null
+          ? fmtDate(DateTime.now().add(const Duration(days: 1)))
+          : '${existing['due_at'] ?? ''}',
     );
     final start = TextEditingController(text: '${existing?['start_at'] ?? ''}');
     final end = TextEditingController(text: '${existing?['end_at'] ?? ''}');
@@ -497,12 +552,16 @@ class _State extends ConsumerState<PlannerScreen> {
     String? error;
 
     bool validDate(String v) =>
-        v.trim().isEmpty || DateTime.tryParse(v.trim()) != null;
+        v.trim().isEmpty || parseStrictDate(v.trim()) != null;
 
     Future<void> pickDateTime(BuildContext ctx, TextEditingController c) async {
-      final initial =
+      var initial =
           DateTime.tryParse(c.text.trim()) ??
           DateTime.now().add(const Duration(days: 1));
+      // showDatePicker asserts initialDate is within first/last; a
+      // stored date outside 2020-2100 (import) crashed the picker.
+      if (initial.isBefore(DateTime(2020))) initial = DateTime(2020);
+      if (initial.isAfter(DateTime(2100))) initial = DateTime(2100);
       final date = await showDatePicker(
         context: ctx,
         initialDate: initial,
@@ -730,9 +789,7 @@ class _State extends ConsumerState<PlannerScreen> {
       ),
     );
     if (saved != true || title.text.trim().isEmpty) {
-      for (final c in [title, category, note, due, start, end]) {
-        c.dispose();
-      }
+      disposeControllersLater([title, category, note, due, start, end]);
       return;
     }
     final row = buildTaskRow(
@@ -751,18 +808,22 @@ class _State extends ConsumerState<PlannerScreen> {
     final dueText = due.text.trim();
     final startText = start.text.trim();
     final titleText = title.text.trim();
-    for (final c in [title, category, note, due, start, end]) {
-      c.dispose();
-    }
+    disposeControllersLater([title, category, note, due, start, end]);
     final db = app.db!;
     int id;
     try {
-      final existingId = existing?['id'];
-      if (existing == null || existingId is! int) {
+      final rawId = existing?['id'];
+      final existingId = rawId is num
+          ? rawId.toInt()
+          : int.tryParse('${rawId ?? ''}');
+      if (existing == null || existingId == null) {
         id = await db.insert('tasks', row);
       } else {
         id = existingId;
-        await db.update('tasks', id, row);
+        final changed = await db.update('tasks', id, row);
+        if (changed == 0) {
+          throw StateError('This plan no longer exists. Please reopen.');
+        }
       }
     } catch (e) {
       if (context.mounted) showSaveErrorSnack(context, app, e);
@@ -796,12 +857,16 @@ class _State extends ConsumerState<PlannerScreen> {
               when: when,
             );
         if (ok) scheduledCount++;
-        await db.insert('reminders', {
-          'task_id': id,
-          'remind_at': when.toIso8601String(),
-          'offset_label': label,
-          'scheduled': ok ? 1 : 0,
-        });
+        // The plan itself is already saved; a reminder-row failure
+        // must not become an unhandled exception after "saved".
+        try {
+          await db.insert('reminders', {
+            'task_id': id,
+            'remind_at': when.toIso8601String(),
+            'offset_label': label,
+            'scheduled': ok ? 1 : 0,
+          });
+        } catch (_) {}
         i++;
       }
     }

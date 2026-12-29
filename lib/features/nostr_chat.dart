@@ -10,7 +10,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../core/app_state.dart';
 import '../core/integrations.dart';
 import '../core/notifications.dart';
-import 'generic_module.dart' show confirmDialog;
+import 'generic_module.dart' show confirmDialog, disposeControllersLater;
 import 'stickers.dart';
 
 const defaultRelays = [
@@ -27,6 +27,7 @@ class NostrChatService {
   static NostrKeyPairs? keyPair;
   static StreamSubscription<NostrEvent>? _sub;
   static bool connected = false;
+  static Future<bool>? _connecting;
 
   static String get npub => keyPair == null
       ? ''
@@ -79,7 +80,15 @@ class NostrChatService {
     return raw.split(',').where((e) => e.isNotEmpty).toList();
   }
 
-  static Future<bool> connect(AppState app) async {
+  static Future<bool> connect(AppState app) {
+    // Concurrent callers (init + reconnect tap + send) used to open
+    // parallel relay connections and duplicate subscriptions.
+    return _connecting ??= _connect(app).whenComplete(() {
+      _connecting = null;
+    });
+  }
+
+  static Future<bool> _connect(AppState app) async {
     try {
       if (keyPair == null) await loadIdentity();
       if (keyPair == null) return false;
@@ -97,9 +106,11 @@ class NostrChatService {
   }
 
   static void _subscribe(AppState app) {
+    final kp = keyPair;
+    if (kp == null) return;
     _sub?.cancel();
     final result = _nostr.subscribe(
-      NostrFilter(kinds: const [1059], p: [keyPair!.public], limit: 100),
+      NostrFilter(kinds: const [1059], p: [kp.public], limit: 100),
     );
     result.fold((stream) {
       _sub = stream.stream.listen((event) => _onGiftWrap(app, event));
@@ -108,10 +119,12 @@ class NostrChatService {
 
   static Future<void> _onGiftWrap(AppState app, NostrEvent event) async {
     try {
-      final nip17 = NostrNip17(signer: NostrLocalKeySigner(keyPair!));
+      final kp = keyPair;
+      if (kp == null) return;
+      final nip17 = NostrNip17(signer: NostrLocalKeySigner(kp));
       final rumor = await nip17.unwrapMessage(event);
       final sender = rumor.pubkey;
-      final mine = sender == keyPair!.public;
+      final mine = sender == kp.public;
       final peer = mine
           ? ((rumor.tags ?? const <List<String>>[])
                     .where((t) => t.isNotEmpty && t[0] == 'p')
@@ -202,19 +215,21 @@ class NostrChatService {
     if (keyPair == null || name.trim().isEmpty) return false;
     if (!connected) await connect(app);
     if (!connected) return false;
-    final signer = NostrLocalKeySigner(keyPair!);
-    final event = await signer.sign(
-      NostrEvent(
-        content: jsonEncode({'name': name, 'display_name': name}),
-        createdAt: DateTime.now(),
-        id: null,
-        kind: 0,
-        pubkey: keyPair!.public,
-        sig: null,
-        tags: const [],
-      ),
-    );
     try {
+      final kp = keyPair;
+      if (kp == null) return false;
+      final signer = NostrLocalKeySigner(kp);
+      final event = await signer.sign(
+        NostrEvent(
+          content: jsonEncode({'name': name, 'display_name': name}),
+          createdAt: DateTime.now(),
+          id: null,
+          kind: 0,
+          pubkey: kp.public,
+          sig: null,
+          tags: const [],
+        ),
+      );
       final result = await _nostr
           .publish(event)
           .timeout(const Duration(seconds: 15));
@@ -428,7 +443,7 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
                       .length;
                   return ListTile(
                     leading: CircleAvatar(
-                      child: Text(title.isEmpty ? '?' : title[0]),
+                      child: Text(title.isEmpty ? '?' : title.characters.first),
                     ),
                     title: Text(title.isEmpty ? _short(peer, 12) : title),
                     subtitle: Text(_short(peer, 16)),
@@ -537,7 +552,7 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
       ),
     );
     final input = ctrl.text.trim();
-    ctrl.dispose();
+    disposeControllersLater([ctrl]);
     if (ok != true || input.isEmpty) return;
     try {
       await NostrChatService.importIdentity(input);
@@ -598,7 +613,7 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
       ),
     );
     final name = ctrl.text.trim();
-    ctrl.dispose();
+    disposeControllersLater([ctrl]);
     if (ok != true || name.isEmpty) return;
     await app.setSetting('nostr_name', name);
     final published = await NostrChatService.publishProfile(app, name);
@@ -635,7 +650,7 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
       ),
     );
     final rawRelays = ctrl.text;
-    ctrl.dispose();
+    disposeControllersLater([ctrl]);
     if (ok != true) return;
     final relays = rawRelays
         .split('\n')
@@ -700,8 +715,7 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
     );
     final npubInput = npubCtrl.text.trim();
     final nickname = nameCtrl.text.trim();
-    npubCtrl.dispose();
-    nameCtrl.dispose();
+    disposeControllersLater([npubCtrl, nameCtrl]);
     if (ok != true || npubInput.isEmpty || app.db == null) return;
     try {
       final pubkey = NostrChatService.pubkeyFromNpub(npubInput).toLowerCase();

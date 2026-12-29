@@ -4,7 +4,17 @@
 // unit-testable. No personal data leaves the device for parsing.
 import 'logic.dart';
 
-enum ChatActionKind { expense, income, plan, shift, note, shopping, reminder, deleteExpense, editExpense }
+enum ChatActionKind {
+  expense,
+  income,
+  plan,
+  shift,
+  note,
+  shopping,
+  reminder,
+  deleteExpense,
+  editExpense,
+}
 
 class ChatAction {
   const ChatAction({
@@ -143,8 +153,25 @@ Future<String> saveChatAction(
 }
 
 const _categories = <String, List<String>>{
-  'Food': ['කෑම', 'ආහාර', 'food', 'lunch', 'dinner', 'breakfast', 'රේමන්', 'ramen'],
-  'Transport': ['ගමන්', 'බස්', 'කෝච්චි', 'train', 'bus', 'transport', 'පෙට්‍රල්'],
+  'Food': [
+    'කෑම',
+    'ආහාර',
+    'food',
+    'lunch',
+    'dinner',
+    'breakfast',
+    'රේමන්',
+    'ramen',
+  ],
+  'Transport': [
+    'ගමන්',
+    'බස්',
+    'කෝච්චි',
+    'train',
+    'bus',
+    'transport',
+    'පෙට්‍රල්',
+  ],
   'Rent': ['කුලී', 'rent', 'ගෙවල් කුලිය'],
   'Bills': ['බිල්', 'bill', 'විදුලිය', 'වතුර බිල', 'phone', 'දුරකථන'],
   'Shopping': ['සාප්පු', 'shopping', 'ඇඳුම්', 'clothes'],
@@ -171,7 +198,7 @@ double? _amount(String q) {
     final after = cleaned.substring(m.end);
     if (after.startsWith(':') || after.startsWith('ට')) continue; // time
     final v = double.tryParse(m.group(1)!);
-    if (v != null && v > 0) return v;
+    if (v != null && v > 0 && v.isFinite) return v;
   }
   return null;
 }
@@ -189,30 +216,45 @@ DateTime _dateFor(String q, DateTime now, {required bool defaultTomorrow}) {
   return defaultTomorrow ? base.add(const Duration(days: 1)) : base;
 }
 
-/// Parses "9ට", "9:30ට", "උදේ 9", "හවස 5", "9am", "5 pm". Null if none.
+/// Parses "9ට", "9:30ට", "උදේ 9", "හවස 5", "9am", "5 pm". Null if none
+/// or invalid ("99:99ට" must not silently become a reminder days later
+/// via DateTime normalisation).
 (int, int)? _timeFor(String q) {
   final lower = q.toLowerCase();
+  (int, int)? valid(int h, String? minute, {bool twelveHour = false}) {
+    final min = int.tryParse(minute ?? '0') ?? 0;
+    if (min > 59) return null;
+    if (twelveHour ? (h < 1 || h > 12) : h > 23) return null;
+    return (h, min);
+  }
+
   var m = RegExp(r'(\d{1,2})(?::(\d{2}))?\s*(am|pm)').firstMatch(lower);
   if (m != null) {
-    var h = int.parse(m.group(1)!);
+    final base = valid(int.parse(m.group(1)!), m.group(2), twelveHour: true);
+    if (base == null) return null;
+    var h = base.$1;
     if (m.group(3) == 'pm' && h < 12) h += 12;
     if (m.group(3) == 'am' && h == 12) h = 0;
-    return (h, int.tryParse(m.group(2) ?? '0') ?? 0);
+    return (h, base.$2);
   }
   m = RegExp(r'(\d{1,2})(?::(\d{2}))?\s*ට').firstMatch(q);
   if (m != null) {
-    var h = int.parse(m.group(1)!);
+    final base = valid(int.parse(m.group(1)!), m.group(2));
+    if (base == null) return null;
+    var h = base.$1;
     if ((q.contains('හවස') || q.contains('රාත්‍රී') || q.contains('දහවල්')) &&
         h < 12) {
       h += 12;
     }
-    return (h, int.tryParse(m.group(2) ?? '0') ?? 0);
+    return (h, base.$2);
   }
   m = RegExp(r'(උදේ|හවස|දහවල්|රාත්‍රී)\s*(\d{1,2})(?::(\d{2}))?').firstMatch(q);
   if (m != null) {
-    var h = int.parse(m.group(2)!);
+    final base = valid(int.parse(m.group(2)!), m.group(3));
+    if (base == null) return null;
+    var h = base.$1;
     if (m.group(1) != 'උදේ' && h < 12) h += 12;
-    return (h, int.tryParse(m.group(3) ?? '0') ?? 0);
+    return (h, base.$2);
   }
   return null;
 }
@@ -234,22 +276,45 @@ String _cleanTitle(String q, List<String> remove) {
 String normalizeChatInput(String q) {
   var t = ' ${q.trim()} ';
   const singlish = <String, String>{
-    'mata': 'මට', 'eka': 'එක', 'ekak': 'එකක්', 'dannako': 'දාන්න',
-    'danna': 'දාන්න', 'viyadama': 'වියදම', 'viyadam': 'වියදම',
-    'kaama': 'කෑම', 'kama': 'කෑම', 'heta': 'හෙට', 'ada': 'අද',
-    'kiyada': 'කීයද', 'monawada': 'මොනවද', 'aadayama': 'ආදායම',
-    'adayama': 'ආදායම', 'weda': 'වැඩ', 'shift eka': 'shift එක',
-    'plan eka': 'plan එක', 'kohomada': 'කොහොමද', 'kawadada': 'කවදාද',
-    'gaman': 'ගමන්', 'salli': 'සල්ලි', 'padiya': 'පඩිය',
+    'mata': 'මට',
+    'eka': 'එක',
+    'ekak': 'එකක්',
+    'dannako': 'දාන්න',
+    'danna': 'දාන්න',
+    'viyadama': 'වියදම',
+    'viyadam': 'වියදම',
+    'kaama': 'කෑම',
+    'kama': 'කෑම',
+    'heta': 'හෙට',
+    'ada': 'අද',
+    'kiyada': 'කීයද',
+    'monawada': 'මොනවද',
+    'aadayama': 'ආදායම',
+    'adayama': 'ආදායම',
+    'weda': 'වැඩ',
+    'shift eka': 'shift එක',
+    'plan eka': 'plan එක',
+    'kohomada': 'කොහොමද',
+    'kawadada': 'කවදාද',
+    'gaman': 'ගමන්',
+    'salli': 'සල්ලි',
+    'padiya': 'පඩිය',
   };
   singlish.forEach((k, v) {
     t = t.replaceAll(RegExp('\\b$k\\b', caseSensitive: false), v);
   });
   const typos = <String, String>{
-    'වියදන්': 'වියදම', 'වියදමක්': 'වියදම', 'අදයම': 'ආදායම',
-    'දාන්නකො': 'දාන්න', 'ප්ලෑන්': 'plan', 'ශිෆ්ට්': 'shift',
-    'සිප්ට්': 'shift', 'ටාස්ක්': 'task', 'කාර්යයක්': 'කාර්යය',
-    'හෙටට': 'හෙට', 'කියද': 'කීයද',
+    'වියදන්': 'වියදම',
+    'වියදමක්': 'වියදම',
+    'අදයම': 'ආදායම',
+    'දාන්නකො': 'දාන්න',
+    'ප්ලෑන්': 'plan',
+    'ශිෆ්ට්': 'shift',
+    'සිප්ට්': 'shift',
+    'ටාස්ක්': 'task',
+    'කාර්යයක්': 'කාර්යය',
+    'හෙටට': 'හෙට',
+    'කියද': 'කීයද',
   };
   typos.forEach((k, v) => t = t.replaceAll(k, v));
   return t.trim();
@@ -278,7 +343,8 @@ String? chatClarification(String raw) {
 ChatAction? parseChatCommand(String raw, DateTime now) {
   final q = normalizeChatInput(raw);
   final lower = q.toLowerCase();
-  bool has(List<String> ws) => ws.any((w) => q.contains(w) || lower.contains(w));
+  bool has(List<String> ws) =>
+      ws.any((w) => q.contains(w) || lower.contains(w));
   final isQuestion = has(['කීයද', 'කොහොමද', 'මොනවද', 'කවදාද', '?']);
   final addVerb = has(['දාන්න', 'එකතු', 'add', 'record', 'දාන්නකෝ', 'save']);
 
@@ -290,7 +356,13 @@ ChatAction? parseChatCommand(String raw, DateTime now) {
     final range = RegExp(
       r'(\d{1,2})(?::(\d{2}))?\s*(?:-|–|ඉඳන්|සිට|to)\s*(\d{1,2})(?::(\d{2}))?',
     ).firstMatch(q);
-    if (range != null) {
+    final rangeValid =
+        range != null &&
+        int.parse(range.group(1)!) <= 23 &&
+        int.parse(range.group(3)!) <= 23 &&
+        (int.tryParse(range.group(2) ?? '0') ?? 0) <= 59 &&
+        (int.tryParse(range.group(4) ?? '0') ?? 0) <= 59;
+    if (rangeValid) {
       startH = int.parse(range.group(1)!);
       startM = int.tryParse(range.group(2) ?? '0') ?? 0;
       endH = int.parse(range.group(3)!);
@@ -309,13 +381,31 @@ ChatAction? parseChatCommand(String raw, DateTime now) {
     var end = DateTime(date.year, date.month, date.day, endH % 24, endM);
     if (!end.isAfter(start)) end = end.add(const Duration(days: 1));
     final wageMatch = RegExp(r'පැයට\s*([\d,]+)').firstMatch(q);
-    final wage = wageMatch == null
+    final parsedWage = wageMatch == null
         ? 0.0
         : double.tryParse(wageMatch.group(1)!.replaceAll(',', '')) ?? 0;
+    final wage = parsedWage.isFinite ? parsedWage : 0.0;
     var employer = _cleanTitle(q, [
-      'shift', 'ෂිෆ්ට්', 'වැඩ මුරය', 'වැඩමුරය', 'දාන්න', 'එකතු කරන්න',
-      'add', 'හෙට', 'අද', 'අනිද්දා', 'tomorrow', 'today', 'එකක්', 'එක',
-      'පැයට', 'ඉඳන්', 'සිට', 'වෙනකම්', 'දක්වා', 'ට',
+      'shift',
+      'ෂිෆ්ට්',
+      'වැඩ මුරය',
+      'වැඩමුරය',
+      'දාන්න',
+      'එකතු කරන්න',
+      'add',
+      'හෙට',
+      'අද',
+      'අනිද්දා',
+      'tomorrow',
+      'today',
+      'එකක්',
+      'එක',
+      'පැයට',
+      'ඉඳන්',
+      'සිට',
+      'වෙනකම්',
+      'දක්වා',
+      'ට',
     ]);
     if (employer.isEmpty) employer = 'Work';
     return ChatAction(
@@ -327,15 +417,32 @@ ChatAction? parseChatCommand(String raw, DateTime now) {
     );
   }
 
-
   // --- Delete / edit expense ---
   if (has(['මකන්න', 'delete', 'අයින් කරන්න']) &&
       has(['වියදම', 'expense', 'අන්තිම'])) {
     return ChatAction(
       kind: ChatActionKind.deleteExpense,
-      title: _cleanTitle(q, ['මකන්න','delete','අයින් කරන්න','වියදම','expense','අන්තිම','එක','එකක්']).isEmpty
+      title:
+          _cleanTitle(q, [
+            'මකන්න',
+            'delete',
+            'අයින් කරන්න',
+            'වියදම',
+            'expense',
+            'අන්තිම',
+            'එක',
+            'එකක්',
+          ]).isEmpty
           ? 'අන්තිම වියදම'
-          : _cleanTitle(q, ['මකන්න','delete','අයින් කරන්න','වියදම','expense','එක','එකක්']),
+          : _cleanTitle(q, [
+              'මකන්න',
+              'delete',
+              'අයින් කරන්න',
+              'වියදම',
+              'expense',
+              'එක',
+              'එකක්',
+            ]),
       when: now,
       amount: _amount(q),
       category: _categoryFor(q, income: false),
@@ -354,37 +461,106 @@ ChatAction? parseChatCommand(String raw, DateTime now) {
   }
   // --- Note ---
   if (has(['සටහන', 'note']) && addVerb && !isQuestion) {
-    var title = q.replaceAll(RegExp(r'(සටහනක්|සටහන|note එකක්|note|දාන්න|එකතු කරන්න|add)'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    var title = q
+        .replaceAll(
+          RegExp(r'(සටහනක්|සටහන|note එකක්|note|දාන්න|එකතු කරන්න|add)'),
+          ' ',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
     if (title.isEmpty) title = 'Note';
     return ChatAction(kind: ChatActionKind.note, title: title, when: now);
   }
   // --- Shopping item ---
-  if (has(['සාප්පු', 'shopping list', 'shopping එකට', 'ගන්න ඕනේ', 'ගන්න ඕනි']) &&
-      (addVerb || has(['ගන්න'])) && !isQuestion) {
-    var title = _cleanTitle(q, ['සාප්පු','shopping list','shopping','ලැයිස්තුවට','එකට','දාන්න','එකතු කරන්න','add','ගන්න ඕනේ','ගන්න ඕනි','ගන්න','එකක්','එක']);
+  if (has([
+        'සාප්පු',
+        'shopping list',
+        'shopping එකට',
+        'ගන්න ඕනේ',
+        'ගන්න ඕනි',
+      ]) &&
+      (addVerb || has(['ගන්න'])) &&
+      !isQuestion) {
+    var title = _cleanTitle(q, [
+      'සාප්පු',
+      'shopping list',
+      'shopping',
+      'ලැයිස්තුවට',
+      'එකට',
+      'දාන්න',
+      'එකතු කරන්න',
+      'add',
+      'ගන්න ඕනේ',
+      'ගන්න ඕනි',
+      'ගන්න',
+      'එකක්',
+      'එක',
+    ]);
     if (title.isEmpty) title = 'Item';
-    return ChatAction(kind: ChatActionKind.shopping, title: title, when: now, category: _categoryFor(q, income: false));
+    return ChatAction(
+      kind: ChatActionKind.shopping,
+      title: title,
+      when: now,
+      category: _categoryFor(q, income: false),
+    );
   }
   // --- Reminder (before plan: මතක් කරන්න) ---
   if (has(['මතක් කරන්න', 'remind', 'reminder එකක්']) && !isQuestion) {
     final date = _dateFor(q, now, defaultTomorrow: false);
     final t = _timeFor(q) ?? (9, 0);
-    var title = _cleanTitle(q, ['මතක් කරන්න','remind','reminder','දාන්න','එකක්','එක','හෙට','අද','උදේ','හවස','දහවල්','රාත්‍රී','ට']);
+    var title = _cleanTitle(q, [
+      'මතක් කරන්න',
+      'remind',
+      'reminder',
+      'දාන්න',
+      'එකක්',
+      'එක',
+      'හෙට',
+      'අද',
+      'උදේ',
+      'හවස',
+      'දහවල්',
+      'රාත්‍රී',
+      'ට',
+    ]);
     if (title.isEmpty) title = 'Reminder';
     var when = DateTime(date.year, date.month, date.day, t.$1, t.$2);
-    if (when.isBefore(now) && !has(['හෙට','tomorrow'])) when = when.add(const Duration(days: 1));
+    if (when.isBefore(now) && !has(['හෙට', 'tomorrow'])) {
+      when = when.add(const Duration(days: 1));
+    }
     return ChatAction(kind: ChatActionKind.reminder, title: title, when: when);
   }
 
   // --- Money ---
   final amount = _amount(q);
-  final incomeWords = ['ආදායම', 'ආදායම්', 'income', 'salary', 'වැටුප', 'පඩිය', 'ලැබුණා'];
-  final expenseWords = ['වියදම', 'වියදම්', 'expense', 'spent', 'ගෙව්වා', 'ගත්තා'];
+  final incomeWords = [
+    'ආදායම',
+    'ආදායම්',
+    'income',
+    'salary',
+    'වැටුප',
+    'පඩිය',
+    'ලැබුණා',
+  ];
+  final expenseWords = [
+    'වියදම',
+    'වියදම්',
+    'expense',
+    'spent',
+    'ගෙව්වා',
+    'ගත්තා',
+  ];
   if (amount != null && !isQuestion) {
     if (has(incomeWords) && (addVerb || has(['salary', 'වැටුප', 'පඩිය']))) {
       final cat = _categoryFor(q, income: true);
       var title = _cleanTitle(q, [
-        ...incomeWords, 'දාන්න', 'එකතු කරන්න', 'add', 'record', 'එකක්', 'එක',
+        ...incomeWords,
+        'දාන්න',
+        'එකතු කරන්න',
+        'add',
+        'record',
+        'එකක්',
+        'එක',
       ]);
       if (title.isEmpty) title = cat;
       return ChatAction(
@@ -398,7 +574,13 @@ ChatAction? parseChatCommand(String raw, DateTime now) {
     if (has(expenseWords) || (addVerb && has(['කෑම', 'food']))) {
       final cat = _categoryFor(q, income: false);
       var title = _cleanTitle(q, [
-        ...expenseWords, 'දාන්න', 'එකතු කරන්න', 'add', 'record', 'එකක්', 'එක',
+        ...expenseWords,
+        'දාන්න',
+        'එකතු කරන්න',
+        'add',
+        'record',
+        'එකක්',
+        'එක',
       ]);
       if (title.isEmpty) title = cat;
       return ChatAction(
@@ -418,9 +600,27 @@ ChatAction? parseChatCommand(String raw, DateTime now) {
     final date = _dateFor(q, now, defaultTomorrow: true);
     final t = _timeFor(q) ?? (9, 0);
     var title = _cleanTitle(q, [
-      'plan', 'සැලසුම', 'කාර්යය', 'task', 'reminder', 'මතක් කිරීම',
-      'දාන්න', 'එකතු කරන්න', 'add', 'හෙට', 'අද', 'අනිද්දා', 'tomorrow',
-      'today', 'එකක්', 'එක', 'උදේ', 'හවස', 'දහවල්', 'රාත්‍රී', 'ට',
+      'plan',
+      'සැලසුම',
+      'කාර්යය',
+      'task',
+      'reminder',
+      'මතක් කිරීම',
+      'දාන්න',
+      'එකතු කරන්න',
+      'add',
+      'හෙට',
+      'අද',
+      'අනිද්දා',
+      'tomorrow',
+      'today',
+      'එකක්',
+      'එක',
+      'උදේ',
+      'හවස',
+      'දහවල්',
+      'රාත්‍රී',
+      'ට',
     ]);
     if (title.isEmpty) title = 'Plan / සැලසුම';
     return ChatAction(

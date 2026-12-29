@@ -11,7 +11,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../core/app_state.dart';
 import '../core/notifications.dart';
-import 'generic_module.dart' show confirmDialog;
+import 'generic_module.dart' show confirmDialog, disposeControllersLater;
 
 const _zoneChoices = [
   'Asia/Tokyo',
@@ -165,22 +165,32 @@ class _WorldClockCardState extends ConsumerState<WorldClockCard> {
                         children: [
                           AnalogClock(time: t, size: 56),
                           const SizedBox(width: 8),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                z.split('/').last,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
+                          Flexible(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  z.split('/').last,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
-                              ),
-                              Text('$hh:$mm:$ss'),
-                              Text(
+                                Text(
+                                  '$hh:$mm:$ss',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
                                 '${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}'
                                 '${diffH == 0 ? '' : ' (${diffH > 0 ? '+' : ''}${diffH.toStringAsFixed(diffH % 1 == 0 ? 0 : 1)}h)'}',
-                                style: const TextStyle(fontSize: 11),
-                              ),
-                            ],
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       );
@@ -571,7 +581,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
         ),
       ),
     );
-    label.dispose();
+    disposeControllersLater([label]);
   }
 
   @override

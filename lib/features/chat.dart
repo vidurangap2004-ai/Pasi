@@ -8,7 +8,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../core/app_state.dart';
 import '../core/integrations.dart';
-import 'generic_module.dart' show confirmDialog;
+import 'generic_module.dart' show confirmDialog, disposeControllersLater;
 
 const _channel = MethodChannel('com.viduranga.mylifeos/calls');
 
@@ -123,7 +123,7 @@ class _ChatState extends ConsumerState<ChatScreen> {
         );
       }
     } finally {
-      name.dispose();
+      disposeControllersLater([name]);
     }
   }
 
@@ -210,7 +210,7 @@ class _ChatState extends ConsumerState<ChatScreen> {
                   child: Text(
                     '${c['title'] ?? '?'}'.trim().isEmpty
                         ? '?'
-                        : '${c['title']}'.trim()[0],
+                        : '${c['title']}'.trim().characters.first,
                   ),
                 ),
                 title: Text('${c['title'] ?? ''}'),
@@ -610,7 +610,7 @@ class _BackendConfigCard extends ConsumerWidget {
             if (ok == true) {
               await app.setSetting('firebase_project_id', ctrl.text.trim());
             }
-            ctrl.dispose();
+            disposeControllersLater([ctrl]);
           },
         ),
       ),

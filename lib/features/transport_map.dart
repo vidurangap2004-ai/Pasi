@@ -55,7 +55,8 @@ class _TileStyle {
 
   /// Tokyo preview tile (z13) for the layer picker.
   String get previewUrl => urlTemplate
-      .replaceAll('{s}', subdomains.first)
+      // Satellite style has no subdomains; .first crashed the picker.
+      .replaceAll('{s}', subdomains.isEmpty ? 'a' : subdomains.first)
       .replaceAll('{z}', '13')
       .replaceAll('{x}', '7274')
       .replaceAll('{y}', '3225')
@@ -78,8 +79,7 @@ List<_TileStyle> _tileStyles(String customUrl) => [
     labelEn: 'Satellite',
     labelJa: 'Satellite',
     // Esri World Imagery: real satellite photography, keyless.
-    urlTemplate:
-        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    urlTemplate: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     attribution: 'Esri, Maxar, Earthstar Geographics',
     subdomains: [],
     maxNativeZoom: 18,
@@ -150,6 +150,7 @@ class _MapState extends ConsumerState<TransportMap>
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   StreamSubscription<Position>? _positionSub;
+  int _followGeneration = 0;
   late final AnimationController _anim;
 
   LatLng _center = const LatLng(35.6895, 139.6917); // Tokyo default
@@ -261,15 +262,22 @@ class _MapState extends ConsumerState<TransportMap>
   /// Follow mode: stream positions and keep the map centred until the
   /// user pans the map or turns Follow off.
   Future<void> _setFollow(bool follow) async {
+    // Generation guard: toggling off (or on again) while _locate() is
+    // in flight must win over the stale async continuation, otherwise
+    // follow silently re-enables and leaks a second subscription.
+    final generation = ++_followGeneration;
     if (!follow) {
       await _positionSub?.cancel();
-      _positionSub = null;
+      if (generation == _followGeneration) _positionSub = null;
       if (mounted) setState(() => _follow = false);
       return;
     }
-    if (!await _locate() || !mounted) return;
+    if (!await _locate() || !mounted || generation != _followGeneration) {
+      return;
+    }
     setState(() => _follow = true);
     await _positionSub?.cancel();
+    if (!mounted || generation != _followGeneration) return;
     _positionSub =
         Geolocator.getPositionStream(
           locationSettings: const LocationSettings(
@@ -613,8 +621,7 @@ class _MapState extends ConsumerState<TransportMap>
     final style = styles.firstWhere(
       (s) => s.id == _styleId,
       orElse: () => styles.firstWhere(
-        (s) =>
-            s.id == (styles.first.id == 'custom' ? 'custom' : 'satellite'),
+        (s) => s.id == (styles.first.id == 'custom' ? 'custom' : 'satellite'),
         orElse: () => styles.first,
       ),
     );
@@ -1849,7 +1856,8 @@ class _LiveState extends ConsumerState<OdptLiveTab> {
   }
 
   Future<void> _fetch() async {
-    if (_loading) return;
+    // Called from a post-frame callback: the tab may already be gone.
+    if (_loading || !mounted) return;
     setState(() {
       _loading = true;
       _error = null;

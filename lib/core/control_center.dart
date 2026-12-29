@@ -90,7 +90,9 @@ class CcQueuedItem {
           ? payload.cast<String, Object?>()
           : <String, Object?>{},
       at: at,
-      attempts: (raw['attempts'] as num?)?.toInt() ?? 0,
+      attempts: raw['attempts'] is num && (raw['attempts'] as num).isFinite
+          ? (raw['attempts'] as num).toInt()
+          : int.tryParse('${raw['attempts'] ?? ''}') ?? 0,
     );
   }
 }

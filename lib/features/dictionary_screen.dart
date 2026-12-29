@@ -55,9 +55,7 @@ class _State extends ConsumerState<DictionaryScreen> {
       final version = await db.meta('pack_version');
       final count = int.tryParse(await db.meta('pack_count') ?? '') ?? 0;
       final size = int.tryParse(await db.meta('pack_size_bytes') ?? '') ?? 0;
-      final at = DateTime.tryParse(
-        await db.meta('pack_downloaded_at') ?? '',
-      );
+      final at = DateTime.tryParse(await db.meta('pack_downloaded_at') ?? '');
       if (mounted) {
         setState(() {
           // Pack word count only (entryCount would also include cached
@@ -68,8 +66,7 @@ class _State extends ConsumerState<DictionaryScreen> {
               : [
                   '${kind == 'common' ? 'Common' : 'Full'} pack',
                   '$count words',
-                  if (version != null && version.isNotEmpty)
-                    'version $version',
+                  if (version != null && version.isNotEmpty) 'version $version',
                   if (at != null) 'downloaded ${fmtDate(at)}',
                   if (size > 0) formatApproxBytes(size),
                 ].join(' · ');
@@ -256,7 +253,8 @@ class _State extends ConsumerState<DictionaryScreen> {
         onProgress: (p, stage) {
           if (mounted) {
             setState(() {
-              _progress = p;
+              // LinearProgressIndicator asserts on values outside 0..1.
+              _progress = p.isFinite ? p.clamp(0.0, 1.0) : 0;
               _progressStage = stage;
             });
           }
@@ -346,10 +344,7 @@ class _State extends ConsumerState<DictionaryScreen> {
   /// every reading/form, POS, English glosses, merged Sinhala, and a
   /// tap-to-practice chip per kanji character.
   Widget _resultCard(BuildContext context, DictEntry e) {
-    final altForms = [
-      ...e.kanjiForms.skip(1),
-      ...e.kanaForms.skip(1),
-    ];
+    final altForms = [...e.kanjiForms.skip(1), ...e.kanaForms.skip(1)];
     final kanji = kanjiCharsOf(e.headword);
     return Card(
       child: InkWell(
@@ -394,7 +389,10 @@ class _State extends ConsumerState<DictionaryScreen> {
                   children: [
                     for (final c in kanji)
                       ActionChip(
-                        label: Text('$c ✎', style: const TextStyle(fontSize: 16)),
+                        label: Text(
+                          '$c ✎',
+                          style: const TextStyle(fontSize: 16),
+                        ),
                         onPressed: () => _openWriting(context, c),
                       ),
                   ],
@@ -620,39 +618,36 @@ class _DetailState extends ConsumerState<_WordDetail> {
     final app = ref.read(appStateProvider);
     if (app.db == null) return;
     try {
-    final e = widget.entry;
-    final key = 'vocab:${e.headword}';
-    final rows = await app.db!.list(
-      'study_progress',
-      where: 'item_key = ?',
-      args: [key],
-    );
-    if (rows.isEmpty) {
-      await app.db!.insert('study_progress', {
-        'item_key': key,
-        'item_type': 'vocab',
-        'level': '',
-        'interval_days': 0,
-        'ease': 2.5,
-        'repetitions': 0,
-        'correct': 0,
-        'wrong': 0,
-        'next_review': fmtDate(DateTime.now()),
-      });
-    }
-    app.bump();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Added to flashcards ✓'),
-        ),
+      final e = widget.entry;
+      final key = 'vocab:${e.headword}';
+      final rows = await app.db!.list(
+        'study_progress',
+        where: 'item_key = ?',
+        args: [key],
       );
-    }
+      if (rows.isEmpty) {
+        await app.db!.insert('study_progress', {
+          'item_key': key,
+          'item_type': 'vocab',
+          'level': '',
+          'interval_days': 0,
+          'ease': 2.5,
+          'repetitions': 0,
+          'correct': 0,
+          'wrong': 0,
+          'next_review': fmtDate(DateTime.now()),
+        });
+      }
+      app.bump();
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Added to flashcards ✓')));
+      }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not save: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not save: $e')));
       }
     }
   }
@@ -665,15 +660,14 @@ class _DetailState extends ConsumerState<_WordDetail> {
     });
     try {
       // Translation goes through the Control Center (timeout/retry/log).
-      final text = await controlCenterFor(
-        ref.read(appStateProvider),
-      ).runNetwork(
-        'translation',
-        () => FreeAiService.pollinations(
-          'Translate this English dictionary meaning to Sinhala only, '
-          'short: ${widget.entry.glossesEn.join('; ')}',
-        ),
-      );
+      final text = await controlCenterFor(ref.read(appStateProvider))
+          .runNetwork(
+            'translation',
+            () => FreeAiService.pollinations(
+              'Translate this English dictionary meaning to Sinhala only, '
+              'short: ${widget.entry.glossesEn.join('; ')}',
+            ),
+          );
       if (mounted) {
         setState(() {
           _aiSinhala = text.trim();
@@ -683,7 +677,9 @@ class _DetailState extends ConsumerState<_WordDetail> {
     } on IntegrationException catch (e) {
       if (mounted) setState(() => _message = e.message);
     } catch (_) {
-      if (mounted) setState(() => _message = 'AI translation failed. Tap Retry.');
+      if (mounted) {
+        setState(() => _message = 'AI translation failed. Tap Retry.');
+      }
     } finally {
       if (mounted) setState(() => _aiBusy = false);
     }

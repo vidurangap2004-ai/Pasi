@@ -89,8 +89,8 @@ List<Suggestion> buildSuggestions({
   // Price history: cheapest store reminder from purchases.
   final prices = <String, List<(String, double)>>{};
   for (final p in purchases) {
-    final amount = (p['amount'] as num?)?.toDouble();
-    if (amount != null && amount > 0) {
+    final amount = finiteAmount(p['amount']);
+    if (amount > 0) {
       prices.putIfAbsent('${p['title']}', () => []).add((
         '${p['category'] ?? 'store'}',
         amount,
@@ -166,7 +166,7 @@ List<Suggestion> buildSuggestions({
           'bill:${b['title']}:${b['date']}',
           '🧾',
           'Bill due soon: ${b['title']}',
-          '${b['date']} — ${formatMoney((b['amount'] as num?)?.toDouble() ?? 0, currency)}',
+          '${b['date']} — ${formatMoney(finiteAmount(b['amount']), currency)}',
           'finance',
           reason: 'Shown because a bill is due within 3 days.',
         ),

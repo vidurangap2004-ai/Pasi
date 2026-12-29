@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'dart:typed_data' show Uint8List;
 
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
@@ -11,6 +12,10 @@ import 'package:sqflite/sqflite.dart';
 /// documents, study progress) have dedicated columns.
 class AppDb {
   AppDb._(this.db);
+
+  /// Test seam: widget tests subclass AppDb with an in-memory fake
+  /// instead of opening real SQLite (unavailable in flutter test).
+  AppDb.forTesting(this.db);
   final Database db;
   static const schemaVersion = 5;
 
@@ -235,16 +240,26 @@ class AppDb {
     return _columns[table] = {for (final c in cols) '${c['name']}'};
   }
 
-  /// Keep only real columns and convert bools to 0/1 (sqflite rejects
-  /// bool). An unknown key used to abort the whole insert — the user
-  /// tapped Save and nothing was stored, with no visible error.
+  /// Keep only real columns and convert values to types sqflite can
+  /// store: bools to 0/1, maps/lists to JSON text, non-finite doubles
+  /// (NaN/Infinity, e.g. typed into an amount field) to null, anything
+  /// else to its string form. An unknown key or unsupported value used
+  /// to abort the whole insert — the user tapped Save and nothing was
+  /// stored, with no visible error.
   static Map<String, Object?> sanitizeRow(
     Map<String, Object?> row,
     Set<String> allowed,
   ) => {
     for (final e in row.entries)
-      if (allowed.contains(e.key))
-        e.key: e.value is bool ? ((e.value as bool) ? 1 : 0) : e.value,
+      if (allowed.contains(e.key)) e.key: sanitizeValue(e.value),
+  };
+
+  static Object? sanitizeValue(Object? v) => switch (v) {
+    null || int() || String() || Uint8List() => v,
+    bool b => b ? 1 : 0,
+    double d => d.isFinite ? d : null,
+    Map() || List() => jsonEncode(v),
+    _ => '$v',
   };
 
   Future<int> insert(String table, Map<String, Object?> row) async {
@@ -263,7 +278,9 @@ class AppDb {
     return db.insert(table, sanitizeRow(r, await _tableColumns(table)));
   }
 
-  Future<void> update(String table, int id, Map<String, Object?> row) async {
+  /// Returns affected row count: 0 means the row was deleted while it
+  /// was being edited, so callers must not claim "Saved".
+  Future<int> update(String table, int id, Map<String, Object?> row) async {
     _check(table);
     // reminders/notifications/ai_conversations/audit_logs/settings have no
     // updated_at column; stamping it would make the UPDATE fail.
@@ -273,12 +290,12 @@ class AppDb {
         table != 'notifications' &&
         table != 'ai_conversations' &&
         table != 'audit_logs';
-    await db.update(
+    return db.update(
       table,
-      sanitizeRow(
-        {...row, if (hasUpdatedAt) 'updated_at': _now},
-        await _tableColumns(table),
-      ),
+      sanitizeRow({
+        ...row,
+        if (hasUpdatedAt) 'updated_at': _now,
+      }, await _tableColumns(table)),
       where: 'id = ?',
       whereArgs: [id],
     );
@@ -303,7 +320,10 @@ class AppDb {
 
   Future<String?> getSetting(String key) async {
     final r = await db.query('settings', where: 'key = ?', whereArgs: [key]);
-    return r.isEmpty ? null : r.first['value'] as String?;
+    if (r.isEmpty || r.first['value'] == null) return null;
+    // An imported backup can carry a numeric setting; a cast here used
+    // to crash startup.
+    return '${r.first['value']}';
   }
 
   Future<void> setSetting(String key, String value) async {
@@ -352,8 +372,14 @@ class AppDb {
     final tables = rawTables.cast<String, Object?>();
     await db.transaction((txn) async {
       for (final t in allTables) {
+        // Only replace tables the backup actually contains: a partial
+        // backup must not wipe every table it omits.
+        if (!tables.containsKey(t)) continue;
         // Only keep columns this schema actually has, so a backup from a
         // newer app version (extra columns) cannot abort the whole import.
+        // Values are sanitised too: a bool or nested map/list in the JSON
+        // (e.g. extra as an object) made sqflite throw and the whole
+        // restore fail.
         final cols = await txn.rawQuery('PRAGMA table_info($t)');
         final allowed = {for (final c in cols) '${c['name']}'};
         await txn.delete(t);
@@ -361,10 +387,9 @@ class AppDb {
         if (rows is List) {
           for (final row in rows) {
             if (row is Map) {
-              final filtered = <String, Object?>{
-                for (final e in row.entries)
-                  if (allowed.contains('${e.key}')) '${e.key}': e.value,
-              };
+              final filtered = sanitizeRow({
+                for (final e in row.entries) '${e.key}': e.value,
+              }, allowed);
               if (filtered.isNotEmpty) {
                 await txn.insert(
                   t,
@@ -389,6 +414,9 @@ class AppDb {
   }
 
   static Map<String, Object?> decodeExtra(Object? extra) {
+    // Already a map (imported row / in-memory row): use it as-is
+    // instead of stringifying it into unparseable "{a: 1}" text.
+    if (extra is Map) return extra.cast<String, Object?>();
     try {
       final d = jsonDecode('${extra ?? '{}'}');
       return d is Map ? d.cast<String, Object?>() : {};

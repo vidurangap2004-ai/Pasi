@@ -17,6 +17,7 @@ class FinanceReminders {
 
   /// Schedules enabled reminders. Returns (scheduled, attempted).
   static Future<(int, int)> scheduleAll(AppState app) async {
+    if (app.db == null) return (0, 0); // DB failed to open: never crash
     var scheduled = 0;
     var attempted = 0;
     final granted = await NotificationService.requestPermission();
@@ -38,11 +39,12 @@ class FinanceReminders {
           ).subtract(Duration(days: daysBefore));
           if (when.isBefore(now)) continue;
           attempted++;
+          final billId = b['id'] is num ? (b['id'] as num).toInt() : 0;
           final ok = await NotificationService.schedule(
-            id: _billBase + (b['id'] as int) * 10 + daysBefore,
+            id: _billBase + billId * 10 + daysBefore,
             title: 'Bill due: ${b['title']}',
             body:
-                '${formatMoney((b['amount'] as num?)?.toDouble() ?? 0, app.currency)} · ${fmtDate(due)}',
+                '${formatMoney(finiteAmount(b['amount']), app.currency)} · ${fmtDate(due)}',
             when: when,
           );
           if (ok) scheduled++;
@@ -88,7 +90,7 @@ class FinanceReminders {
 
   /// Budget threshold alert after an expense is saved (80% / 100%).
   static Future<void> checkBudgetAlert(AppState app, String category) async {
-    if (!_enabled(app, 'remind_budget')) return;
+    if (!_enabled(app, 'remind_budget') || app.db == null) return;
     final now = DateTime.now();
     final budgets = await app.db!.list('budgets');
     final tx = await app.db!.list('transactions');

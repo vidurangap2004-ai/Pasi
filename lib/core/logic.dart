@@ -1,6 +1,15 @@
 /// Pure Dart business logic (unit-tested, no Flutter dependencies).
 library;
 
+/// Coerces a stored/imported value to a finite amount. DB rows normally
+/// hold numbers, but a backup import can carry strings ("500"), and a
+/// saved "Infinity"/"NaN" must never poison totals or crash formatting
+/// (double.truncate/round throw on non-finite values).
+double finiteAmount(Object? v) {
+  final n = v is num ? v.toDouble() : double.tryParse('${v ?? ''}'.trim());
+  return (n == null || !n.isFinite) ? 0 : n;
+}
+
 class FinanceSummary {
   const FinanceSummary(this.income, this.expense);
   final double income;
@@ -20,7 +29,7 @@ FinanceSummary summarizeFinance(
     final d = DateTime.tryParse('${r['date'] ?? ''}');
     if (from != null && (d == null || d.isBefore(from))) continue;
     if (to != null && (d == null || d.isAfter(to))) continue;
-    final amt = (r['amount'] as num?)?.toDouble() ?? 0;
+    final amt = finiteAmount(r['amount']);
     if (r['type'] == 'income') {
       income += amt;
     } else if (r['type'] == 'expense') {
@@ -35,7 +44,7 @@ Map<String, double> expenseByCategory(List<Map<String, Object?>> rows) {
   for (final r in rows) {
     if (r['type'] != 'expense') continue;
     final cat = '${r['category'] ?? 'Other'}';
-    out[cat] = (out[cat] ?? 0) + ((r['amount'] as num?)?.toDouble() ?? 0);
+    out[cat] = (out[cat] ?? 0) + finiteAmount(r['amount']);
   }
   return out;
 }
@@ -64,6 +73,15 @@ SalaryEstimate estimateSalary({
   double deductionRatePercent = 0,
   double fixedDeductions = 0,
 }) {
+  double sane(double v) => v.isFinite ? v : 0;
+  hourlyWage = sane(hourlyWage);
+  regularHours = sane(regularHours);
+  overtimeHours = sane(overtimeHours);
+  nightHours = sane(nightHours);
+  overtimeMultiplier = sane(overtimeMultiplier);
+  nightMultiplier = sane(nightMultiplier);
+  deductionRatePercent = sane(deductionRatePercent);
+  fixedDeductions = sane(fixedDeductions);
   final base = hourlyWage * regularHours;
   final ot = hourlyWage * overtimeMultiplier * overtimeHours;
   final night = hourlyWage * nightMultiplier * nightHours;
@@ -84,9 +102,12 @@ SalaryEstimate estimateSalary({
 int nextReviewIntervalDays(int currentInterval, double ease, int quality) {
   if (quality == 0) return 1;
   if (currentInterval <= 0) return quality == 2 ? 4 : 1;
-  final factor = quality == 2 ? ease * 1.3 : ease;
+  // A corrupt ease (NaN/Infinity from an import) must not throw in
+  // round() or schedule a review centuries out.
+  final safeEase = ease.isFinite ? ease.clamp(1.3, 3.0) : 2.5;
+  final factor = quality == 2 ? safeEase * 1.3 : safeEase;
   final next = (currentInterval * factor).round();
-  return next < 1 ? 1 : next;
+  return next < 1 ? 1 : (next > 3650 ? 3650 : next);
 }
 
 double updatedEase(double ease, int quality) {
@@ -95,11 +116,12 @@ double updatedEase(double ease, int quality) {
     2 => 0.15,
     _ => 0.0,
   };
-  final e = ease + delta;
+  final e = (ease.isFinite ? ease : 2.5) + delta;
   return e < 1.3 ? 1.3 : (e > 3.0 ? 3.0 : e);
 }
 
-double completionRate(int done, int total) => total <= 0 ? 0 : done / total;
+double completionRate(int done, int total) =>
+    total <= 0 ? 0 : (done / total).clamp(0.0, 1.0);
 
 bool isSameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
@@ -116,7 +138,10 @@ int daysUntil(DateTime target, DateTime now) => DateTime(
 
 String csvEscape(Object? v) {
   final s = '${v ?? ''}';
-  if (s.contains(',') || s.contains('"') || s.contains('\n')) {
+  if (s.contains(',') ||
+      s.contains('"') ||
+      s.contains('\n') ||
+      s.contains('\r')) {
     return '"${s.replaceAll('"', '""')}"';
   }
   return s;
@@ -153,6 +178,9 @@ String? validateBackup(Object? decoded) {
 }
 
 String formatMoney(double v, String currency) {
+  // NaN/Infinity truncate() throws; a corrupt amount shows as 0
+  // instead of crashing every screen that renders it.
+  if (!v.isFinite) v = 0;
   final sign = v < 0 ? '-' : '';
   final abs = v.abs();
   final whole = abs.truncate();

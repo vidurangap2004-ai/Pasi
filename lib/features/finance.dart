@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -10,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/app_state.dart';
+import '../core/database.dart' show AppDb;
 import '../core/logic.dart';
 import '../core/reminders.dart';
 import '../core/report.dart';
@@ -17,10 +19,12 @@ import '../core/smart.dart';
 import 'generic_module.dart';
 import 'integrations_screen.dart' show CurrencyConverter;
 
-double _amountOf(Map<String, Object?> r) =>
-    r['amount'] is num ? (r['amount'] as num).toDouble() : 0;
-int? _idOf(Map<String, Object?> r) =>
-    r['id'] is num ? (r['id'] as num).toInt() : null;
+/// finiteAmount also reads a string amount from an imported backup
+/// and maps NaN/Infinity to 0 instead of poisoning every total.
+double _amountOf(Map<String, Object?> r) => finiteAmount(r['amount']);
+int? _idOf(Map<String, Object?> r) => r['id'] is num
+    ? (r['id'] as num).toInt()
+    : int.tryParse('${r['id'] ?? ''}');
 
 Widget _dbError(AppState app, Object? error) => Center(
   child: Padding(
@@ -1004,12 +1008,16 @@ class _OverviewState extends ConsumerState<_Overview> {
                     children: [
                       Row(
                         children: [
-                          Text(
-                            app.l.tr('මුළු ශේෂය', 'Total Balance', '合計残高'),
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white,
+                          Flexible(
+                            child: Text(
+                              app.l.tr('මුළු ශේෂය', 'Total Balance', '合計残高'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                           IconButton(
@@ -1192,7 +1200,13 @@ class _OverviewState extends ConsumerState<_Overview> {
               ),
             ),
             SizedBox(
-              height: 104,
+              // Grow with the text scale so the balance label is
+              // never clipped at large accessibility font sizes.
+              height:
+                  104 +
+                  (MediaQuery.textScalerOf(context).scale(1) - 1)
+                          .clamp(0.0, 1.0) *
+                      110,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: balances.length,
@@ -1596,8 +1610,8 @@ class _StatisticsState extends ConsumerState<_Statistics> {
     final (from, to) = switch (_range) {
       'year' => (DateTime(now.year), DateTime(now.year, 12, 31, 23, 59)),
       'custom' => (
-        DateTime.tryParse(_from.text) ?? monthStart(now),
-        DateTime.tryParse(_to.text) ?? monthEnd(now),
+        parseStrictDate(_from.text) ?? monthStart(now),
+        parseStrictDate(_to.text) ?? monthEnd(now),
       ),
       _ => (monthStart(now), monthEnd(now)),
     };
@@ -1754,8 +1768,8 @@ class _StatisticsState extends ConsumerState<_Statistics> {
               FilledButton(
                 style: _limeButtonStyle(),
                 onPressed: () {
-                  final f = DateTime.tryParse(_from.text.trim());
-                  final t = DateTime.tryParse(_to.text.trim());
+                  final f = parseStrictDate(_from.text.trim());
+                  final t = parseStrictDate(_to.text.trim());
                   setState(() {
                     _rangeError = (f == null || t == null || t.isBefore(f))
                         ? app.l.tr(
@@ -2280,16 +2294,9 @@ class _TxState extends ConsumerState<_Transactions> {
                                             'transactions',
                                             r,
                                           );
-                                        } catch (_) {
+                                        } catch (e) {
                                           if (context.mounted) {
-                                            ScaffoldMessenger.of(context)
-                                                .showSnackBar(
-                                                  SnackBar(
-                                                    content: Text(
-                                                      app.l.t('noData'),
-                                                    ),
-                                                  ),
-                                                );
+                                            showSaveErrorSnack(context, app, e);
                                           }
                                         }
                                       }
@@ -2327,7 +2334,31 @@ class _TxState extends ConsumerState<_Transactions> {
 
 /// Add/edit a transaction. Shared by the Records tab and the
 /// Overview quick-add actions so CRUD/validation stay identical.
+/// Guarded against re-entry: double-tapping Add used to stack two
+/// dialogs and saving both duplicated the transaction.
+bool _editingTransaction = false;
+
 Future<void> _editTransaction(
+  BuildContext context,
+  AppState app,
+  Map<String, Object?>? existing, {
+  String? initialType,
+}) async {
+  if (_editingTransaction || app.db == null) return;
+  _editingTransaction = true;
+  try {
+    await _editTransactionInner(
+      context,
+      app,
+      existing,
+      initialType: initialType,
+    );
+  } finally {
+    _editingTransaction = false;
+  }
+}
+
+Future<void> _editTransactionInner(
   BuildContext context,
   AppState app,
   Map<String, Object?>? existing, {
@@ -2336,7 +2367,11 @@ Future<void> _editTransaction(
   if (app.db == null) return;
   final title = TextEditingController(text: '${existing?['title'] ?? ''}');
   final amount = TextEditingController(
-    text: existing == null ? '' : '${_amountOf(existing)}',
+    // Missing/invalid stored amount starts empty (prompting a real
+    // value) instead of "0.0", which validation then rejected.
+    text: existing == null || parseAmount('${existing['amount'] ?? ''}') == null
+        ? ''
+        : '${_amountOf(existing)}',
   );
   final date = TextEditingController(
     text: '${existing?['date'] ?? fmtDate(DateTime.now())}',
@@ -2390,15 +2425,16 @@ Future<void> _editTransaction(
           }
 
           String? validate() {
-            final amt = double.tryParse(amount.text.trim().replaceAll(',', ''));
-            if (amt == null || amt <= 0 || !amt.isFinite) {
+            // parseAmount rejects NaN/Infinity/absurd magnitudes.
+            final amt = parseAmount(amount.text);
+            if (amt == null || amt <= 0) {
               return app.l.tr(
                 '0 ට වැඩි නිවැරදි මුදලක් දාන්න.',
                 'Enter a valid amount greater than 0.',
                 '0より大きい正しい金額を入力してください。',
               );
             }
-            if (DateTime.tryParse(date.text.trim()) == null) {
+            if (parseStrictDate(date.text.trim()) == null) {
               return app.l.tr(
                 'දිනය YYYY-MM-DD ලෙස දාන්න.',
                 'Enter the date as YYYY-MM-DD.',
@@ -2633,7 +2669,7 @@ Future<void> _editTransaction(
     );
     dialogOpen = false;
     if (saved != true) return;
-    final amt = double.tryParse(amount.text.trim().replaceAll(',', ''));
+    final amt = parseAmount(amount.text);
     if (amt == null || amt <= 0) return;
     final row = {
       'type': type,
@@ -2643,14 +2679,14 @@ Future<void> _editTransaction(
       'category': category,
       'title': title.text.trim().isEmpty ? category : title.text.trim(),
       'amount': amt,
-      'date': fmtDate(DateTime.parse(date.text.trim())),
+      'date': fmtDate(DateTime.tryParse(date.text.trim()) ?? DateTime.now()),
       'note': note.text.trim(),
     };
     if (existing == null) {
       final dup = looksLikeDuplicate(
         row['title'] as String,
         amt,
-        DateTime.parse(date.text.trim()),
+        DateTime.tryParse(date.text.trim()) ?? DateTime.now(),
         txRows,
       );
       if (dup && context.mounted) {
@@ -2669,12 +2705,20 @@ Future<void> _editTransaction(
     } else {
       final id = _idOf(existing);
       if (id == null) return;
-      await app.db!.update('transactions', id, row);
+      final changed = await app.db!.update('transactions', id, row);
+      if (changed == 0) {
+        throw StateError('This record no longer exists. Please reopen.');
+      }
     }
     app.bump();
     if (context.mounted) showSavedSnack(context, app);
     if (type == 'expense') {
-      await FinanceReminders.checkBudgetAlert(app, category);
+      // Already saved: a budget-alert failure must not fall into the
+      // catch below and tell the user "Could not save" (they would
+      // re-enter it and duplicate the transaction).
+      try {
+        await FinanceReminders.checkBudgetAlert(app, category);
+      } catch (_) {}
     }
   } catch (_) {
     if (context.mounted) {
@@ -2692,11 +2736,7 @@ Future<void> _editTransaction(
     }
   } finally {
     dialogOpen = false;
-    title.dispose();
-    amount.dispose();
-    date.dispose();
-    note.dispose();
-    subcategory.dispose();
+    disposeControllersLater([title, amount, date, note, subcategory]);
   }
 }
 
@@ -2734,10 +2774,14 @@ class _EstState extends ConsumerState<_SalaryEstimator> {
     super.dispose();
   }
 
+  // parseAmount tolerates commas (1,100) and rejects NaN/Infinity;
+  // negative or invalid input counts as 0.
   double _n(TextEditingController c) {
-    final v = double.tryParse(c.text.trim()) ?? 0;
-    return v.isFinite && v > 0 ? v : 0;
+    final v = parseAmount(c.text) ?? 0;
+    return v > 0 ? v : 0;
   }
+
+  bool _savingEstimate = false;
 
   @override
   Widget build(BuildContext context) {
@@ -2787,7 +2831,13 @@ class _EstState extends ConsumerState<_SalaryEstimator> {
           onPressed: () async {
             if (app.db == null) return;
             final now = DateTime.now();
-            final shifts = await app.db!.list('work_shifts');
+            final List<Map<String, Object?>> shifts;
+            try {
+              shifts = await app.db!.list('work_shifts');
+            } catch (e) {
+              if (context.mounted) showSaveErrorSnack(context, app, e);
+              return;
+            }
             var totalMinutes = 0.0;
             var otMinutes = 0.0;
             var nightMinutes = 0.0;
@@ -2799,14 +2849,16 @@ class _EstState extends ConsumerState<_SalaryEstimator> {
                   start.isAfter(monthEnd(now))) {
                 continue;
               }
+              // finiteAmount: a string break/wage from an import used
+              // to throw on the `as num?` cast.
               final mins =
                   end.difference(start).inMinutes -
-                  ((sh['break_minutes'] as num?)?.toDouble() ?? 0);
+                  finiteAmount(sh['break_minutes']);
               if (mins <= 0) continue;
               totalMinutes += mins;
               if (sh['overtime'] == 1) otMinutes += mins;
               if (sh['night'] == 1) nightMinutes += mins;
-              final wage = (sh['hourly_wage'] as num?)?.toDouble() ?? 0;
+              final wage = finiteAmount(sh['hourly_wage']);
               if (wage > 0) _wage.text = wage.toStringAsFixed(0);
             }
             if (!mounted) return;
@@ -2859,28 +2911,62 @@ class _EstState extends ConsumerState<_SalaryEstimator> {
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
           OutlinedButton(
-            onPressed: () async {
-              if (app.db == null || _result == null) return;
-              await app.db!.insert('salary_records', {
-                'title': 'Salary estimate ${fmtDate(DateTime.now())}',
-                'status': 'estimated',
-                'amount': _result!.netEstimate,
-                'date': fmtDate(DateTime.now()),
-                'extra':
-                    '{"hours":"${_hours.text}","hourly_wage":"${_wage.text}"}',
-                'note': 'Estimate only, not actual payroll',
-              });
-              app.bump();
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'Saved as estimated salary record / සුරකින ලදී',
-                    ),
-                  ),
-                );
-              }
-            },
+            // Disabled while saving so a double-tap cannot duplicate.
+            onPressed: _savingEstimate
+                ? null
+                : () async {
+                    // Never save a negative or non-finite estimate as
+                    // a salary record. The in-closure guard covers a
+                    // second tap before the disabled state rebuilds.
+                    if (app.db == null || _result == null || _savingEstimate) {
+                      return;
+                    }
+                    if (!_result!.netEstimate.isFinite ||
+                        _result!.netEstimate <= 0) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Net estimate must be greater than 0 to save.',
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    setState(() => _savingEstimate = true);
+                    try {
+                      await app.db!.insert('salary_records', {
+                        'title': 'Salary estimate ${fmtDate(DateTime.now())}',
+                        'status': 'estimated',
+                        'amount': _result!.netEstimate,
+                        'date': fmtDate(DateTime.now()),
+                        // jsonEncode: raw interpolation broke the JSON (and
+                        // hid the fields) if the text contained a quote.
+                        'extra': jsonEncode({
+                          'hours': _hours.text.trim(),
+                          'hourly_wage': _wage.text.trim(),
+                        }),
+                        'note': 'Estimate only, not actual payroll',
+                      });
+                      app.bump();
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Saved as estimated salary record / සුරකින ලදී',
+                            ),
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      if (context.mounted) showSaveErrorSnack(context, app, e);
+                    } finally {
+                      if (mounted) {
+                        setState(() => _savingEstimate = false);
+                      } else {
+                        _savingEstimate = false;
+                      }
+                    }
+                  },
             child: const Text(
               'Save as estimated record / ඇස්තමේන්තුවක් ලෙස සුරකින්න',
             ),
@@ -3064,8 +3150,15 @@ class _BudgetsState extends ConsumerState<_Budgets> {
                   child: Builder(
                     builder: (context) {
                       final target = _amountOf(g);
+                      // saved_so_far lives in the extra JSON (generic
+                      // module field), not a column: reading g[...] made
+                      // progress always show 0. parseAmount also
+                      // tolerates commas and rejects NaN.
                       final saved =
-                          double.tryParse('${g['saved_so_far'] ?? ''}') ?? 0;
+                          parseAmount(
+                            '${AppDb.decodeExtra(g['extra'])['saved_so_far'] ?? g['saved_so_far'] ?? ''}',
+                          ) ??
+                          0;
                       final ratio = target <= 0 ? 0.0 : saved / target;
                       return _FinCard(
                         child: Column(
@@ -3258,12 +3351,20 @@ Map<String, double> accountBalances(
   List<Map<String, Object?>> transactions,
 ) {
   final balances = <String, double>{'Cash': 0};
+  String nameOf(Object? v) {
+    final s = '${v ?? ''}'.trim();
+    return s.isEmpty ? 'Cash' : s;
+  }
+
   for (final a in accounts) {
-    balances['${a['title'] ?? 'Cash'}'] = _amountOf(a);
+    // Sum, don't overwrite: two accounts with the same title used to
+    // lose the first opening balance from the total.
+    final name = nameOf(a['title']);
+    balances[name] = (balances[name] ?? 0) + _amountOf(a);
   }
   for (final t in transactions) {
     final amt = _amountOf(t);
-    final account = '${t['account'] ?? 'Cash'}';
+    final account = nameOf(t['account']);
     balances.putIfAbsent(account, () => 0);
     switch (t['type']) {
       case 'income':
@@ -3532,7 +3633,9 @@ class _ReportState extends ConsumerState<_Report> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        c.limit == null
+                        // percentUsed is null for a ¥0 budget; the old
+                        // `percentUsed!` crashed the whole Report tab.
+                        c.limit == null || c.percentUsed == null
                             ? 'වියදම ${formatMoney(c.spent, app.currency)} (අයවැයක් නැත)'
                             : 'අයවැය ${formatMoney(c.limit!, app.currency)} · '
                                   'වියදම ${formatMoney(c.spent, app.currency)} · '

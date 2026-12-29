@@ -131,13 +131,46 @@ class _StudyScreenState extends State<StudyScreen> {
               ('Home', _StudyHome(onGo: _go, onGoLevel: _goLevel)),
               ('Dictionary', const DictionaryScreen()),
               ('Kana', const _Kana()),
-              ('Vocab', _VocabList(key: ValueKey('vocab-$_level'), initialLevel: _level)),
-              ('Grammar', _GrammarLessons(key: ValueKey('grammar-$_level'), initialLevel: _level)),
-              ('Adjectives', _Adjectives(key: ValueKey('adj-$_level'), initialLevel: _level)),
-              ('Verbs', _Verbs(key: ValueKey('verbs-$_level'), initialLevel: _level)),
-              ('Kanji', _KanjiList(key: ValueKey('kanji-$_level'), initialLevel: _level)),
-              ('Flashcards', _Flashcards(key: ValueKey('flash-$_level'), initialLevel: _level)),
-              ('Quiz', _Quiz(key: ValueKey('quiz-$_level'), initialLevel: _level)),
+              (
+                'Vocab',
+                _VocabList(
+                  key: ValueKey('vocab-$_level'),
+                  initialLevel: _level,
+                ),
+              ),
+              (
+                'Grammar',
+                _GrammarLessons(
+                  key: ValueKey('grammar-$_level'),
+                  initialLevel: _level,
+                ),
+              ),
+              (
+                'Adjectives',
+                _Adjectives(key: ValueKey('adj-$_level'), initialLevel: _level),
+              ),
+              (
+                'Verbs',
+                _Verbs(key: ValueKey('verbs-$_level'), initialLevel: _level),
+              ),
+              (
+                'Kanji',
+                _KanjiList(
+                  key: ValueKey('kanji-$_level'),
+                  initialLevel: _level,
+                ),
+              ),
+              (
+                'Flashcards',
+                _Flashcards(
+                  key: ValueKey('flash-$_level'),
+                  initialLevel: _level,
+                ),
+              ),
+              (
+                'Quiz',
+                _Quiz(key: ValueKey('quiz-$_level'), initialLevel: _level),
+              ),
               ('Progress', const _Progress()),
               ('Syllabus', const _Syllabus()),
               ('Online lookup', const OnlineLookup()),
@@ -151,6 +184,34 @@ class _StudyScreenState extends State<StudyScreen> {
   }
 }
 
+/// Progress ring with a cached future: creating the DB future in
+/// build() re-queried on every rebuild (flicker/reload loop feel).
+class _StudyProgressRing extends ConsumerStatefulWidget {
+  const _StudyProgressRing({required this.total, required this.builder});
+  final int total;
+  final Widget Function(BuildContext, int studied) builder;
+  @override
+  ConsumerState<_StudyProgressRing> createState() => _StudyProgressRingState();
+}
+
+class _StudyProgressRingState extends ConsumerState<_StudyProgressRing> {
+  Future<List<Map<String, Object?>>>? _future;
+  int? _revision;
+  @override
+  Widget build(BuildContext context) {
+    final app = ref.watch(appStateProvider);
+    if (_future == null || _revision != app.revision) {
+      _revision = app.revision;
+      _future = app.db?.list('study_progress') ?? Future.value(const []);
+    }
+    return FutureBuilder<List<Map<String, Object?>>>(
+      future: _future,
+      builder: (context, snap) =>
+          widget.builder(context, snap.data?.length ?? 0),
+    );
+  }
+}
+
 /// Study home like the reference: hero photo, progress ring, colourful
 /// tiles, quick study and recent lessons. All data is real local data.
 class _StudyHome extends ConsumerWidget {
@@ -159,8 +220,8 @@ class _StudyHome extends ConsumerWidget {
   final void Function(int, String) onGoLevel;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final app = ref.watch(appStateProvider);
-    final total = allGrammarLessons.length + vocabData.length + kanjiData.length;
+    final total =
+        allGrammarLessons.length + vocabData.length + kanjiData.length;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
@@ -225,11 +286,9 @@ class _StudyHome extends ConsumerWidget {
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                FutureBuilder<List<Map<String, Object?>>>(
-                  future: app.db?.list('study_progress') ??
-                      Future.value(const []),
-                  builder: (context, snap) {
-                    final studied = snap.data?.length ?? 0;
+                _StudyProgressRing(
+                  total: total,
+                  builder: (context, studied) {
                     final pct = total == 0
                         ? 0.0
                         : (studied / total).clamp(0.0, 1.0);
@@ -242,9 +301,9 @@ class _StudyHome extends ConsumerWidget {
                           CircularProgressIndicator(
                             value: pct,
                             strokeWidth: 8,
-                            backgroundColor: Theme.of(
-                              context,
-                            ).colorScheme.surfaceContainerHighest,
+                            backgroundColor: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHighest,
                           ),
                           Center(
                             child: Text(
@@ -429,7 +488,9 @@ class _StudyHome extends ConsumerWidget {
         child: Card(
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
-            onTap: tab == null ? null : () => level == null ? onGo(tab) : onGoLevel(tab, level),
+            onTap: tab == null
+                ? null
+                : () => level == null ? onGo(tab) : onGoLevel(tab, level),
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
@@ -466,14 +527,20 @@ class _VerbsState extends State<_Verbs> {
     final items = vocabData
         .where((v) => v.type == 'verb' && (_level == null || v.level == _level))
         .toList();
-    final n5 = vocabData.where((v) => v.type == 'verb' && v.level == 'N5').length;
-    final n4 = vocabData.where((v) => v.type == 'verb' && v.level == 'N4').length;
+    final n5 = vocabData
+        .where((v) => v.type == 'verb' && v.level == 'N5')
+        .length;
+    final n4 = vocabData
+        .where((v) => v.type == 'verb' && v.level == 'N4')
+        .length;
     return Column(
       children: [
-        _notice(context,
-            'Verbs: N5 $n5 + N4 $n4 = ${n5 + n4} (commonly-cited core sets; JLPT publishes no official list). '
-            'Group 1 (u-verbs) change the last sound; Group 2 (ru-verbs) drop る; する/来る irregular. '
-            'Te-form: う・つ・る→って, む・ぶ・ぬ→んで, く→いて, ぐ→いで, す→して. Exception: 行く→行って.'),
+        _notice(
+          context,
+          'Verbs: N5 $n5 + N4 $n4 = ${n5 + n4} (commonly-cited core sets; JLPT publishes no official list). '
+          'Group 1 (u-verbs) change the last sound; Group 2 (ru-verbs) drop る; する/来る irregular. '
+          'Te-form: う・つ・る→って, む・ぶ・ぬ→んで, く→いて, ぐ→いで, す→して. Exception: 行く→行って.',
+        ),
         _LevelFilter(_level, (v) => setState(() => _level = v)),
         Expanded(
           child: ListView.builder(
@@ -524,21 +591,33 @@ class _StudyHeroState extends ConsumerState<_StudyHero>
   String _sound = 'off'; // off | rain | campfire | forest | calm
   double _volume = 0.6;
   VideoPlayerController? _player;
+  int _soundGeneration = 0;
 
   Future<void> _setSound(String sound) async {
+    if (!mounted) return;
+    // Generation guard: rapid sound switches interleaved at the awaits
+    // below and could leave a disposed/wrong player playing.
+    final generation = ++_soundGeneration;
     setState(() => _sound = sound);
     final old = _player;
     _player = null;
     await old?.pause();
     await old?.dispose();
-    if (sound == 'off' || !mounted) return;
+    if (sound == 'off' || !mounted || generation != _soundGeneration) return;
     try {
       final c = VideoPlayerController.asset('assets/sounds/$sound.wav');
       _player = c;
       await c.initialize();
+      if (!mounted || generation != _soundGeneration) {
+        if (_player == c) _player = null;
+        await c.dispose();
+        return;
+      }
       await c.setLooping(true);
       await c.setVolume(_volume);
-      if (mounted && _sound == sound) await c.play();
+      if (mounted && generation == _soundGeneration && _sound == sound) {
+        await c.play();
+      }
     } catch (_) {
       // Sound is optional; never crash study for audio.
     }
@@ -546,6 +625,7 @@ class _StudyHeroState extends ConsumerState<_StudyHero>
 
   @override
   void dispose() {
+    _soundGeneration++;
     _player?.pause();
     _player?.dispose();
     _c.dispose();
@@ -596,6 +676,8 @@ class _StudyHeroState extends ConsumerState<_StudyHero>
                   children: [
                     const Text(
                       'Japanese Study',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: 22,
@@ -962,9 +1044,14 @@ Widget _empty(BuildContext context, String text) => Center(
 Widget _notice(BuildContext context, String text) => Card(
   margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
   color: Theme.of(context).colorScheme.secondaryContainer,
-  child: Padding(
-    padding: const EdgeInsets.all(10),
-    child: Text(text, style: const TextStyle(fontSize: 12.5, height: 1.35)),
+  // Cap + scroll: a long notice at a large text scale must never
+  // push the list below it off the screen (Column overflow).
+  child: ConstrainedBox(
+    constraints: const BoxConstraints(maxHeight: 92),
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(10),
+      child: Text(text, style: const TextStyle(fontSize: 12.5, height: 1.35)),
+    ),
   ),
 );
 
@@ -1034,20 +1121,24 @@ class _KanaState extends State<_Kana> {
                       ],
                     ),
                   ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        _katakana ? k.katakana : k.hiragana,
-                        style: const TextStyle(fontSize: 26),
-                      ),
-                      Text(
-                        k.romaji,
-                        style: const TextStyle(fontSize: 11),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _katakana ? k.katakana : k.hiragana,
+                          style: const TextStyle(fontSize: 26),
+                        ),
+                        Text(
+                          k.romaji,
+                          style: const TextStyle(fontSize: 11),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               );
@@ -1206,7 +1297,10 @@ class _KanjiState extends State<_KanjiList> {
         .toList();
     return Column(
       children: [
-        _notice(context, 'Core kanji list: N5 ${kanjiData.where((k) => k.level == 'N5').length} + N4 ${kanjiData.where((k) => k.level == 'N4').length} more. JLPT has no official kanji list; these are the commonly-cited textbook core sets. Tap a kanji for details, long-press to practise writing it.'),
+        _notice(
+          context,
+          'Core kanji list: N5 ${kanjiData.where((k) => k.level == 'N5').length} + N4 ${kanjiData.where((k) => k.level == 'N4').length} more. JLPT has no official kanji list; these are the commonly-cited textbook core sets. Tap a kanji for details, long-press to practise writing it.',
+        ),
         _LevelFilter(_level, (v) => setState(() => _level = v)),
         Expanded(
           child: items.isEmpty
@@ -1245,8 +1339,7 @@ class _KanjiState extends State<_KanjiList> {
                             ),
                             actions: [
                               TextButton(
-                                onPressed: () =>
-                                    Navigator.pop(dialogContext),
+                                onPressed: () => Navigator.pop(dialogContext),
                                 child: const Text('Close'),
                               ),
                               FilledButton.icon(
@@ -1268,9 +1361,7 @@ class _KanjiState extends State<_KanjiList> {
                               child: Icon(
                                 Icons.edit,
                                 size: 13,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.outline,
+                                color: Theme.of(context).colorScheme.outline,
                               ),
                             ),
                             Center(
@@ -1282,8 +1373,21 @@ class _KanjiState extends State<_KanjiList> {
                                     mainAxisSize: MainAxisSize.min,
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
-                                      Text(k.char, style: const TextStyle(fontSize: 32, height: 1.1)),
-                                      Text(k.si, style: const TextStyle(fontSize: 11, height: 1.2), maxLines: 1),
+                                      Text(
+                                        k.char,
+                                        style: const TextStyle(
+                                          fontSize: 32,
+                                          height: 1.1,
+                                        ),
+                                      ),
+                                      Text(
+                                        k.si,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          height: 1.2,
+                                        ),
+                                        maxLines: 1,
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -1365,15 +1469,33 @@ class _FlashState extends ConsumerState<_Flashcards> {
   List<(String, String, String, String, String)> get _cards => switch (_deck) {
     'Kanji' => [
       for (final k in kanjiData.where((k) => _inLevel(k.level)))
-        (k.char, '${k.onYomi} · ${k.kunYomi}', '${k.si} · ${k.en}', k.examples, k.level),
+        (
+          k.char,
+          '${k.onYomi} · ${k.kunYomi}',
+          '${k.si} · ${k.en}',
+          k.examples,
+          k.level,
+        ),
     ],
     'Grammar' => [
       for (final g in allGrammarLessons.where((g) => _inLevel(g.level)))
-        (g.pattern, g.title, '${g.meaningSi} · ${g.meaningEn}', g.exampleJp, g.level),
+        (
+          g.pattern,
+          g.title,
+          '${g.meaningSi} · ${g.meaningEn}',
+          g.exampleJp,
+          g.level,
+        ),
     ],
     _ => [
       for (final v in vocabData.where((v) => _inLevel(v.level)))
-        (v.word, '${v.reading} · ${v.romaji}', '${v.si} · ${v.en}', v.example, v.level),
+        (
+          v.word,
+          '${v.reading} · ${v.romaji}',
+          '${v.si} · ${v.en}',
+          v.example,
+          v.level,
+        ),
     ],
   };
   @override
@@ -1401,13 +1523,18 @@ class _FlashState extends ConsumerState<_Flashcards> {
               ),
           ],
         ),
-        _LevelFilter(_level, (v) => setState(() {
-          _level = v;
-          _index = 0;
-          _show = false;
-        })),
+        _LevelFilter(
+          _level,
+          (v) => setState(() {
+            _level = v;
+            _index = 0;
+            _show = false;
+          }),
+        ),
         const SizedBox(height: 10),
-        Text('Card ${(_index % cards.length) + 1} / ${cards.length} · $_deck · ${_level ?? 'All'} · ${card.$5}'),
+        Text(
+          'Card ${(_index % cards.length) + 1} / ${cards.length} · $_deck · ${_level ?? 'All'} · ${card.$5}',
+        ),
         Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(28),
@@ -1461,9 +1588,7 @@ class _FlashState extends ConsumerState<_Flashcards> {
                             Text(
                               card.$2,
                               textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Color(0xFFD9F7C6),
-                              ),
+                              style: const TextStyle(color: Color(0xFFD9F7C6)),
                             ),
                             Text(
                               card.$3,
@@ -1569,7 +1694,8 @@ class _QuizState extends ConsumerState<_Quiz> {
   bool _answering = false;
   int _score = 0, _total = 0;
   late String? _level = widget.initialLevel;
-  List<Vocab> get _pool => vocabData.where((v) => _level == null || v.level == _level).toList();
+  List<Vocab> get _pool =>
+      vocabData.where((v) => _level == null || v.level == _level).toList();
 
   @override
   void initState() {
@@ -1581,8 +1707,7 @@ class _QuizState extends ConsumerState<_Quiz> {
     final pool = _pool;
     if (pool.isEmpty) return;
     _q = pool[_rng.nextInt(pool.length)];
-    final others = pool.where((v) => v.word != _q.word).toList()
-      ..shuffle(_rng);
+    final others = pool.where((v) => v.word != _q.word).toList()..shuffle(_rng);
     _options = [_q, ...others.take(3)]..shuffle(_rng);
     _feedback = null;
   }
@@ -1594,8 +1719,16 @@ class _QuizState extends ConsumerState<_Quiz> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        _LevelFilter(_level, (v) => setState(() { _level = v; _next(); })),
-        Text('${app.l.tr('ලකුණු', 'Score', 'スコア')}: $_score / $_total · ${_level ?? 'All'}'),
+        _LevelFilter(
+          _level,
+          (v) => setState(() {
+            _level = v;
+            _next();
+          }),
+        ),
+        Text(
+          '${app.l.tr('ලකුණු', 'Score', 'スコア')}: $_score / $_total · ${_level ?? 'All'}',
+        ),
         const SizedBox(height: 12),
         Text(
           '「${_q.word}」(${_q.reading}) — meaning? / අර්ථය කුමක්ද?',
@@ -1685,9 +1818,8 @@ class _Syllabus extends StatelessWidget {
           children: [
             Text(
               'JLPT ${s.level} syllabus',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 12),
             _row(

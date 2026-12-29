@@ -7,7 +7,12 @@ import '../core/app_state.dart';
 import '../core/logic.dart' show formatMoney, fmtDate;
 import '../core/report.dart';
 import 'generic_module.dart'
-    show confirmDialog, parseAmount, showSavedSnack, showSaveErrorSnack;
+    show
+        confirmDialog,
+        disposeControllersLater,
+        parseAmount,
+        showSavedSnack,
+        showSaveErrorSnack;
 
 Map<String, Object?> _extra(Map<String, Object?> row) {
   try {
@@ -160,11 +165,8 @@ class _ShoppingState extends ConsumerState<ShoppingScreen> {
         ),
       ),
     );
-    void disposeAll() {
-      for (final c in [title, qty, unit, est, store]) {
-        c.dispose();
-      }
-    }
+    void disposeAll() =>
+        disposeControllersLater([title, qty, unit, est, store]);
 
     if (ok != true || title.text.trim().isEmpty) {
       disposeAll();
@@ -494,7 +496,7 @@ class _ShoppingState extends ConsumerState<ShoppingScreen> {
                       );
                       final actual =
                           double.tryParse(actualCtrl.text.trim()) ?? 0;
-                      actualCtrl.dispose();
+                      disposeControllersLater([actualCtrl]);
                       if (ok != true) return;
                       await app.db!.update('shopping_items', id, {
                         'status': 'bought',

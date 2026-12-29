@@ -90,7 +90,9 @@ class AppState extends ChangeNotifier {
       final raw = settings['trash_items'];
       if (raw == null || raw.isEmpty) return [];
       final list = (jsonDecode(raw) as List)
-          .map((e) => (e as Map).cast<String, Object?>())
+          // One corrupt entry must not hide the whole trash.
+          .whereType<Map>()
+          .map((e) => e.cast<String, Object?>())
           .where((e) {
             final at = DateTime.tryParse('${e['deleted_at']}');
             return at != null && DateTime.now().difference(at).inDays <= 30;
@@ -104,7 +106,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> deleteWithTrash(String table, Map<String, Object?> row) async {
     final database = db;
-    final id = (row['id'] as num?)?.toInt();
+    final id = row['id'] is num ? (row['id'] as num).toInt() : null;
     if (database == null || id == null) return; // DB failed: never crash
     final items = trashItems
       ..add({
@@ -113,7 +115,15 @@ class AppState extends ChangeNotifier {
         'deleted_at': DateTime.now().toIso8601String(),
       });
     await setSetting('trash_items', jsonEncode(items));
-    await database.delete(table, id);
+    try {
+      await database.delete(table, id);
+    } catch (_) {
+      // Delete failed: roll the trash entry back, otherwise the row
+      // exists both live and in trash and Undo would duplicate it.
+      items.removeLast();
+      await setSetting('trash_items', jsonEncode(items));
+      rethrow;
+    }
     bump();
   }
 

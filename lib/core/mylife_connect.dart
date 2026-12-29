@@ -56,7 +56,9 @@ class ConnectQueuedItem {
           ? payload.cast<String, Object?>()
           : <String, Object?>{},
       at: at,
-      attempts: (raw['attempts'] as num?)?.toInt() ?? 0,
+      attempts: raw['attempts'] is num && (raw['attempts'] as num).isFinite
+          ? (raw['attempts'] as num).toInt()
+          : int.tryParse('${raw['attempts'] ?? ''}') ?? 0,
     );
   }
 }
@@ -193,7 +195,10 @@ class MyLifeConnect {
     try {
       final raw = jsonDecode(_read(queueKey) ?? '[]');
       if (raw is! List) return const [];
-      return raw.map(ConnectQueuedItem.fromJson).whereType<ConnectQueuedItem>().toList();
+      return raw
+          .map(ConnectQueuedItem.fromJson)
+          .whereType<ConnectQueuedItem>()
+          .toList();
     } catch (_) {
       return const [];
     }
@@ -302,8 +307,7 @@ class MyLifeConnect {
     }
     await _saveQueue(remaining);
 
-    final since =
-        _read(lastSyncKey) ?? DateTime.utc(1970).toIso8601String();
+    final since = _read(lastSyncKey) ?? DateTime.utc(1970).toIso8601String();
     var answers = <ConnectAnswer>[];
     var suggestions = <ConnectSuggestion>[];
     try {

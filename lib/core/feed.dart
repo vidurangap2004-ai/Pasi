@@ -57,8 +57,7 @@ List<ScoredCard> rankFeed(
     final sorted = [...cards]
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return [
-      for (final c in sorted)
-        ScoredCard(c, 0, const ['Chronological order']),
+      for (final c in sorted) ScoredCard(c, 0, const ['Chronological order']),
     ];
   }
   final scored = <ScoredCard>[];
@@ -69,12 +68,11 @@ List<ScoredCard> rankFeed(
       score += 30;
       reasons.add('Topic you picked: ${card.topic}');
     }
-    final interest = interestProfile[card.topic] ?? 0;
+    final rawInterest = interestProfile[card.topic] ?? 0;
+    final interest = rawInterest.isFinite ? rawInterest : 0.0;
     if (interest != 0) {
       score += interest * 5;
-      reasons.add(
-        interest > 0 ? 'Topic you liked' : 'Topic you liked less',
-      );
+      reasons.add(interest > 0 ? 'Topic you liked' : 'Topic you liked less');
     }
     final ageHours = now.difference(card.createdAt).inMinutes / 60;
     final recency = ageHours <= 1
@@ -86,7 +84,7 @@ List<ScoredCard> rankFeed(
         : 0.0;
     score += recency;
     if (recency >= 12) reasons.add('Fresh update');
-    if (card.usefulness > 0) {
+    if (card.usefulness.isFinite && card.usefulness > 0) {
       score += card.usefulness * 4;
       reasons.add('Useful right now');
     }

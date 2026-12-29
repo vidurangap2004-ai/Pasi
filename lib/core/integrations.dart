@@ -213,22 +213,30 @@ WeatherNow parseWeather(Map<String, Object?> json, String city) {
   final hourly = json['hourly'] is Map
       ? (json['hourly'] as Map).cast<String, Object?>()
       : null;
-  final times = (hourly?['time'] as List?) ?? const [];
-  final probs = (hourly?['precipitation_probability'] as List?) ?? const [];
+  final times = hourly?['time'] is List ? hourly!['time'] as List : const [];
+  final probs = hourly?['precipitation_probability'] is List
+      ? hourly!['precipitation_probability'] as List
+      : const [];
   final nowTime = '${current['time'] ?? ''}';
   final hourPrefix = nowTime.length >= 13 ? nowTime.substring(0, 13) : nowTime;
   for (var i = 0; i < times.length && i < probs.length; i++) {
     if ('${times[i]}'.startsWith(hourPrefix)) {
-      rain = probs[i] is num ? (probs[i] as num).round() : null;
+      rain = probs[i] is num && (probs[i] as num).isFinite
+          ? (probs[i] as num).round()
+          : null;
       break;
     }
   }
   return WeatherNow(
     city: city,
-    temperatureC: current['temperature_2m'] is num
+    temperatureC:
+        current['temperature_2m'] is num &&
+            (current['temperature_2m'] as num).isFinite
         ? (current['temperature_2m'] as num).toDouble()
         : 0,
-    weatherCode: current['weather_code'] is num
+    weatherCode:
+        current['weather_code'] is num &&
+            (current['weather_code'] as num).isFinite
         ? (current['weather_code'] as num).round()
         : -1,
     rainChancePercent: rain,
@@ -244,7 +252,12 @@ WeatherNow parseWeather(Map<String, Object?> json, String city) {
     return null;
   }
   final r = (results.first as Map).cast<String, Object?>();
-  if (r['latitude'] is! num || r['longitude'] is! num) return null;
+  if (r['latitude'] is! num ||
+      r['longitude'] is! num ||
+      !(r['latitude'] as num).isFinite ||
+      !(r['longitude'] as num).isFinite) {
+    return null;
+  }
   return (
     name: '${r['name'] ?? ''}',
     lat: (r['latitude'] as num).toDouble(),
@@ -303,7 +316,7 @@ class KanjiInfo {
 KanjiInfo parseKanji(Map<String, Object?> json) {
   List<String> strs(Object? v) =>
       v is List ? v.map((e) => '$e').toList() : const [];
-  int? numOrNull(Object? v) => v is num ? v.round() : null;
+  int? numOrNull(Object? v) => v is num && v.isFinite ? v.round() : null;
   return KanjiInfo(
     kanji: '${json['kanji'] ?? ''}',
     meanings: strs(json['meanings']),
@@ -397,15 +410,24 @@ class CurrencyRates {
   double? convert(double amount, String from, String to) {
     final rf = from == base ? 1.0 : rates[from];
     final rt = to == base ? 1.0 : rates[to];
-    if (rf == null || rt == null || rf == 0) return null;
-    return amount / rf * rt;
+    if (rf == null ||
+        rt == null ||
+        rf <= 0 ||
+        rt <= 0 ||
+        !rf.isFinite ||
+        !rt.isFinite ||
+        !amount.isFinite) {
+      return null;
+    }
+    final result = amount / rf * rt;
+    return result.isFinite ? result : null;
   }
 }
 
 CurrencyRates parseErApiRates(Map<String, Object?> json) {
   final rates = <String, double>{};
   (json['rates'] is Map ? json['rates'] as Map : const {}).forEach((k, v) {
-    if (v is num) rates['$k'] = v.toDouble();
+    if (v is num && v.isFinite && v > 0) rates['$k'] = v.toDouble();
   });
   return CurrencyRates(
     base: '${json['base_code'] ?? 'JPY'}',
@@ -418,7 +440,7 @@ CurrencyRates parseErApiRates(Map<String, Object?> json) {
 CurrencyRates parseFrankfurterRates(Map<String, Object?> json) {
   final rates = <String, double>{};
   (json['rates'] is Map ? json['rates'] as Map : const {}).forEach((k, v) {
-    if (v is num) rates['$k'] = v.toDouble();
+    if (v is num && v.isFinite && v > 0) rates['$k'] = v.toDouble();
   });
   return CurrencyRates(
     base: '${json['base'] ?? 'JPY'}',

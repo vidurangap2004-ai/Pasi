@@ -25,6 +25,10 @@ List<int> merge2048Row(List<int> row) {
 /// direction: 0 left, 1 right, 2 up, 3 down. Returns (board, scoreGain, moved)
 (List<List<int>>, int, bool) move2048(List<List<int>> board, int direction) {
   final n = board.length;
+  // Ragged/empty boards would RangeError on board[r][i].
+  if (n == 0 || board.any((row) => row.length != n)) {
+    return (board, 0, false);
+  }
   var gain = 0;
   List<int> process(List<int> line) {
     final merged = merge2048Row(line);
@@ -80,6 +84,7 @@ List<int> merge2048Row(List<int> row) {
 
 // ---------- Sudoku ----------
 bool sudokuValid(List<List<int>> grid) {
+  if (grid.length != 9 || grid.any((row) => row.length != 9)) return false;
   bool ok(List<int> values) {
     final seen = <int>{};
     for (final v in values) {
@@ -136,7 +141,9 @@ bool sudokuSolved(List<List<int>> grid) =>
     for (final row in grid) [...row],
   ];
   var removed = 0;
-  while (removed < remove) {
+  // remove > 81 could never finish (infinite loop); clamp to board.
+  final target = remove.clamp(0, 81);
+  while (removed < target) {
     final r = rng.nextInt(9), c = rng.nextInt(9);
     if (puzzle[r][c] != 0) {
       puzzle[r][c] = 0;
@@ -148,19 +155,27 @@ bool sudokuSolved(List<List<int>> grid) =>
 
 // ---------- Minesweeper ----------
 class Minesweeper {
-  Minesweeper(this.rows, this.cols, this.mineCount, {math.Random? random}) {
+  Minesweeper(int rows, int cols, int mineCount, {math.Random? random})
+    : rows = rows < 1 ? 1 : rows,
+      cols = cols < 1 ? 1 : cols,
+      // More mines than cells (or a 0-size board) looped/threw forever
+      // in the placement loop below.
+      mineCount = mineCount.clamp(
+        0,
+        (rows < 1 ? 1 : rows) * (cols < 1 ? 1 : cols),
+      ) {
     final rng = random ?? math.Random();
-    mines = List.generate(rows, (_) => List.filled(cols, false));
+    mines = List.generate(this.rows, (_) => List.filled(this.cols, false));
     var placed = 0;
-    while (placed < mineCount) {
-      final r = rng.nextInt(rows), c = rng.nextInt(cols);
+    while (placed < this.mineCount) {
+      final r = rng.nextInt(this.rows), c = rng.nextInt(this.cols);
       if (!mines[r][c]) {
         mines[r][c] = true;
         placed++;
       }
     }
-    revealed = List.generate(rows, (_) => List.filled(cols, false));
-    flagged = List.generate(rows, (_) => List.filled(cols, false));
+    revealed = List.generate(this.rows, (_) => List.filled(this.cols, false));
+    flagged = List.generate(this.rows, (_) => List.filled(this.cols, false));
   }
   final int rows;
   final int cols;
@@ -208,6 +223,7 @@ class Minesweeper {
 
 // ---------- Tic-Tac-Toe AI (minimax, unbeatable) ----------
 String? ticTacToeWinner(List<String> b) {
+  if (b.length < 9) return null;
   const lines = [
     [0, 1, 2],
     [3, 4, 5],
@@ -227,6 +243,7 @@ String? ticTacToeWinner(List<String> b) {
 }
 
 int ticTacToeBestMove(List<String> board, String ai) {
+  if (board.length < 9) return -1;
   final human = ai == 'X' ? 'O' : 'X';
   int minimax(List<String> b, bool isAi) {
     final winner = ticTacToeWinner(b);
@@ -267,7 +284,8 @@ int ticTacToeBestMove(List<String> board, String ai) {
   var exact = 0;
   final secretRest = <int>[];
   final guessRest = <int>[];
-  for (var i = 0; i < secret.length; i++) {
+  final n = math.min(secret.length, guess.length);
+  for (var i = 0; i < n; i++) {
     if (secret[i] == guess[i]) {
       exact++;
     } else {

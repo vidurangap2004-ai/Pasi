@@ -418,14 +418,22 @@ class _FeedState extends ConsumerState<FeedScreen> {
                                   onPressed: () =>
                                       _feedback(app, scored.card, -2),
                                 ),
-                                const Spacer(),
                                 if (scored.card.action != null)
-                                  TextButton(
-                                    onPressed: () => widget.goTo(
-                                      scored.card.action == 'study' ? 3 : 2,
-                                    ),
-                                    child: Text(
-                                      app.l.tr('අරින්න', 'Open', '開く'),
+                                  Expanded(
+                                    child: Align(
+                                      alignment: Alignment.centerRight,
+                                      child: TextButton(
+                                        onPressed: () => widget.goTo(
+                                          scored.card.action == 'study'
+                                              ? 3
+                                              : 2,
+                                        ),
+                                        child: Text(
+                                          app.l.tr('අරින්න', 'Open', '開く'),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
                                     ),
                                   ),
                               ],

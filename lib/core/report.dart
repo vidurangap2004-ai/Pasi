@@ -17,9 +17,11 @@ class CategoryRemaining {
   final String category;
   final double spent;
   final double? limit;
-  double? get remaining => limit == null ? null : limit! - spent;
-  double? get percentUsed =>
-      (limit == null || limit == 0) ? null : spent / limit! * 100;
+  double? get remaining =>
+      (limit == null || !limit!.isFinite) ? null : limit! - finiteAmount(spent);
+  double? get percentUsed => (limit == null || limit! <= 0 || !limit!.isFinite)
+      ? null
+      : finiteAmount(spent) / limit! * 100;
   String get state {
     final p = percentUsed;
     if (p == null) return 'no-budget';
@@ -44,7 +46,7 @@ List<CategoryRemaining> remainingByCategory(
   for (final b in budgets) {
     final cat = '${b['category'] ?? ''}';
     if (cat.isEmpty) continue;
-    limits[cat] = (limits[cat] ?? 0) + ((b['amount'] as num?)?.toDouble() ?? 0);
+    limits[cat] = (limits[cat] ?? 0) + finiteAmount(b['amount']);
   }
   final categories = {...spent.keys, ...limits.keys};
   final out =
@@ -87,9 +89,7 @@ Future<Uint8List> buildMonthlyReportPdf({
   }).toList();
   final topExpenses = inRange.where((r) => r['type'] == 'expense').toList()
     ..sort(
-      (a, b) => ((b['amount'] as num?)?.toDouble() ?? 0).compareTo(
-        (a['amount'] as num?)?.toDouble() ?? 0,
-      ),
+      (a, b) => finiteAmount(b['amount']).compareTo(finiteAmount(a['amount'])),
     );
   final maxSpent = categories.fold<double>(
     0,
@@ -279,7 +279,7 @@ Future<Uint8List> buildMonthlyReportPdf({
         for (final t in topExpenses.take(10))
           pw.Text(
             '• ${t['date']} ${t['title']} (${t['category']}) — '
-            '${money((t['amount'] as num?)?.toDouble() ?? 0)}',
+            '${money(finiteAmount(t['amount']))}',
             style: style(size: 10),
           ),
         pw.SizedBox(height: 16),

@@ -34,6 +34,28 @@ class ModuleConfig {
   final bool filePicker;
 }
 
+/// Dispose dialog controllers after the dialog exit animation.
+/// Disposing as soon as showDialog returns left the animating dialog
+/// rebuilding TextFields with disposed controllers ("used after being
+/// disposed" assertion on every save/cancel in debug builds).
+void disposeControllersLater(List<TextEditingController> controllers) {
+  // Frame-counted, not time-based: a stalled frame during the exit
+  // animation must not let a timer dispose controllers the dialog is
+  // still rebuilding with.
+  var frames = 0;
+  void tick(Duration _) {
+    if (++frames >= 30) {
+      for (final c in controllers) {
+        c.dispose();
+      }
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback(tick);
+    }
+  }
+
+  WidgetsBinding.instance.addPostFrameCallback(tick);
+}
+
 /// Visible save feedback for every add/edit flow: success and failure
 /// must never be silent (user reported "save/add don't work").
 void showSavedSnack(BuildContext context, AppState app) {
@@ -58,9 +80,44 @@ void showSaveErrorSnack(BuildContext context, AppState app, Object e) {
   );
 }
 
-/// Parse an amount tolerating thousands commas (¥1,000).
-double? parseAmount(String text) =>
-    double.tryParse(text.trim().replaceAll(',', ''));
+/// Parse an amount tolerating thousands commas (¥1,000). Rejects
+/// NaN/Infinity (double.tryParse accepts both, and they used to pass
+/// the "valid amount" check, get stored, then crash money formatting)
+/// and absurd magnitudes from a stuck/pasted digit run.
+double? parseAmount(String text) {
+  final v = double.tryParse(
+    text.trim().replaceAll(',', '').replaceAll(' ', ''),
+  );
+  if (v == null || !v.isFinite || v.abs() > 1e15) return null;
+  return v;
+}
+
+/// Strict YYYY-MM-DD[ HH:MM[:SS]] parse. DateTime.tryParse silently
+/// normalises overflow (2026-02-30 -> Mar 2, 25:00 -> next day), so a
+/// mistyped date used to be saved as a different day without warning.
+DateTime? parseStrictDate(String text) {
+  final m = RegExp(
+    r'^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$',
+  ).firstMatch(text.trim());
+  if (m == null) return null;
+  int g(int i) => int.parse(m.group(i)!);
+  final d = DateTime(
+    g(1),
+    g(2),
+    g(3),
+    m.group(4) == null ? 0 : g(4),
+    m.group(5) == null ? 0 : g(5),
+    m.group(6) == null ? 0 : g(6),
+  );
+  final ok =
+      d.year == g(1) &&
+      d.month == g(2) &&
+      d.day == g(3) &&
+      (m.group(4) == null || d.hour == g(4)) &&
+      (m.group(5) == null || d.minute == g(5)) &&
+      (m.group(6) == null || d.second == g(6));
+  return ok ? d : null;
+}
 
 Future<bool> confirmDialog(
   BuildContext context,
@@ -174,6 +231,22 @@ class _State extends ConsumerState<GenericModuleScreen> {
   String? _filter;
   Future<List<Map<String, Object?>>>? _future;
   int _loadedRevision = -1;
+  // Double-tapping Add/FAB/a row (or the double-tap-to-add gesture)
+  // used to stack two edit dialogs; saving both duplicated the record.
+  bool _editing = false;
+
+  @override
+  void didUpdateWidget(GenericModuleScreen old) {
+    super.didUpdateWidget(old);
+    // Same State reused for a different module table must not keep
+    // showing the previous table's rows/filter.
+    if (old.config.table != widget.config.table) {
+      _future = null;
+      _loadedRevision = -1;
+      _filter = null;
+      _query = '';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -207,8 +280,8 @@ class _State extends ConsumerState<GenericModuleScreen> {
         child: Column(
         children: [
           if (widget.config.notice != null)
-            Flexible(
-              flex: 0,
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 110),
               child: SingleChildScrollView(
                 child: Card(
               margin: const EdgeInsets.all(12),
@@ -333,9 +406,11 @@ class _State extends ConsumerState<GenericModuleScreen> {
                   itemBuilder: (context, i) {
                     final r = rows[i];
                     final extra = AppDb.decodeExtra(r['extra']);
-                    final amountValue = r['amount'] is num
-                        ? (r['amount'] as num).toDouble()
-                        : double.tryParse('${r['amount'] ?? ''}');
+                    // parseAmount also rejects a stored NaN/Infinity,
+                    // which formatMoney must never be handed.
+                    final amountValue = r['amount'] == null
+                        ? null
+                        : parseAmount('${r['amount']}');
                     final subtitle = [
                       if ('${r['category'] ?? ''}'.isNotEmpty)
                         displayValue(app, '${r['category']}'),
@@ -374,10 +449,17 @@ class _State extends ConsumerState<GenericModuleScreen> {
                                     '${r['title'] ?? ''}',
                                   ) &&
                                   context.mounted) {
-                                await app.deleteWithTrash(
-                                  widget.config.table,
-                                  r,
-                                );
+                                try {
+                                  await app.deleteWithTrash(
+                                    widget.config.table,
+                                    r,
+                                  );
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    showSaveErrorSnack(context, app, e);
+                                  }
+                                  return;
+                                }
                                 if (context.mounted) {
                                   final trashIndex = app.trashItems.length - 1;
                                   ScaffoldMessenger.of(context).showSnackBar(
@@ -397,8 +479,21 @@ class _State extends ConsumerState<GenericModuleScreen> {
                                                 'Undo',
                                                 '元に戻す',
                                               ),
-                                              onPressed: () => app
-                                                  .restoreFromTrash(trashIndex),
+                                              onPressed: () async {
+                                                try {
+                                                  await app.restoreFromTrash(
+                                                    trashIndex,
+                                                  );
+                                                } catch (e) {
+                                                  if (context.mounted) {
+                                                    showSaveErrorSnack(
+                                                      context,
+                                                      app,
+                                                      e,
+                                                    );
+                                                  }
+                                                }
+                                              },
                                             ),
                                     ),
                                   );
@@ -442,13 +537,31 @@ class _State extends ConsumerState<GenericModuleScreen> {
     AppState app,
     Map<String, Object?>? existing,
   ) async {
+    if (_editing || app.db == null) return;
+    _editing = true;
+    try {
+      await _editInner(context, app, existing);
+    } finally {
+      _editing = false;
+    }
+  }
+
+  Future<void> _editInner(
+    BuildContext context,
+    AppState app,
+    Map<String, Object?>? existing,
+  ) async {
     if (app.db == null) return;
     final extra = AppDb.decodeExtra(existing?['extra']);
     final title = TextEditingController(text: '${existing?['title'] ?? ''}');
     final note = TextEditingController(text: '${existing?['note'] ?? ''}');
     final amount = TextEditingController(text: '${existing?['amount'] ?? ''}');
+    // New record defaults to today; editing a record with no date must
+    // not silently stamp today onto it when saved.
     final date = TextEditingController(
-      text: '${existing?['date'] ?? fmtDate(DateTime.now())}',
+      text: existing == null
+          ? fmtDate(DateTime.now())
+          : '${existing['date'] ?? ''}',
     );
     final extraCtrls = {
       for (final f in widget.config.extraFields)
@@ -457,21 +570,28 @@ class _State extends ConsumerState<GenericModuleScreen> {
     // A stored category/status outside the configured list (e.g. a shop
     // name saved as a purchase category) must be added to the items,
     // otherwise DropdownButtonFormField asserts and the dialog crashes.
+    // Stringify instead of casting: an imported row can carry a numeric
+    // category/status, and `as String?` crashed the edit dialog.
+    String? storedText(Object? v) {
+      final s = v == null ? '' : '$v'.trim();
+      return s.isEmpty ? null : s;
+    }
+
     final categories = [...widget.config.categories];
     String? category =
-        existing?['category'] as String? ??
+        storedText(existing?['category']) ??
         (categories.isEmpty ? null : categories.first);
     if (category != null && !categories.contains(category)) {
       categories.add(category);
     }
     final statuses = [...widget.config.statuses];
     String? status =
-        existing?['status'] as String? ??
+        storedText(existing?['status']) ??
         (statuses.isEmpty ? null : statuses.first);
     if (status != null && !statuses.contains(status)) {
       statuses.add(status);
     }
-    String? filePath = extra['file_path'] as String?;
+    String? filePath = storedText(extra['file_path']);
     String? error;
 
     final saved = await showDialog<bool>(
@@ -615,7 +735,7 @@ class _State extends ConsumerState<GenericModuleScreen> {
                     ),
                   );
                 } else if (date.text.trim().isNotEmpty &&
-                    DateTime.tryParse(date.text.trim()) == null) {
+                    parseStrictDate(date.text.trim()) == null) {
                   setS(
                     () => error = app.l.tr(
                       'දිනය YYYY-MM-DD ආකාරයට ඇතුළත් කරන්න.',
@@ -643,25 +763,34 @@ class _State extends ConsumerState<GenericModuleScreen> {
         ),
       ),
     );
-    void disposeAll() {
-      title.dispose();
-      note.dispose();
-      amount.dispose();
-      date.dispose();
-      for (final c in extraCtrls.values) {
-        c.dispose();
-      }
-    }
+    void disposeAll() => disposeControllersLater([
+      title,
+      note,
+      amount,
+      date,
+      ...extraCtrls.values,
+    ]);
 
     if (saved != true || title.text.trim().isEmpty) {
       disposeAll();
       return;
     }
-    final newExtra = {
-      for (final e in extraCtrls.entries)
-        if (e.value.text.trim().isNotEmpty) e.key: e.value.text.trim(),
-      'file_path': ?filePath,
-    };
+    // Start from the stored extra so keys this module's config does not
+    // edit (written by another screen) survive an edit instead of
+    // being wiped; a cleared field removes its key.
+    final newExtra = <String, Object?>{...extra};
+    for (final e in extraCtrls.entries) {
+      if (e.value.text.trim().isEmpty) {
+        newExtra.remove(e.key);
+      } else {
+        newExtra[e.key] = e.value.text.trim();
+      }
+    }
+    if (filePath == null) {
+      newExtra.remove('file_path');
+    } else {
+      newExtra['file_path'] = filePath;
+    }
     final row = <String, Object?>{
       'title': title.text.trim(),
       'category': category,
@@ -675,13 +804,25 @@ class _State extends ConsumerState<GenericModuleScreen> {
     };
     disposeAll();
     try {
-      final existingId = existing?['id'];
+      // id may come back as a num from an imported row; treating a
+      // non-int id as "new" duplicated the record on every edit.
+      final rawId = existing?['id'];
+      final existingId = rawId is num
+          ? rawId.toInt()
+          : int.tryParse('${rawId ?? ''}');
       final int savedId;
-      if (existing == null || existingId is! int) {
+      if (existing == null || existingId == null) {
         savedId = await app.db!.insert(widget.config.table, row);
       } else {
         savedId = existingId;
-        await app.db!.update(widget.config.table, existingId, row);
+        final changed = await app.db!.update(
+          widget.config.table,
+          existingId,
+          row,
+        );
+        if (changed == 0) {
+          throw StateError('This record no longer exists. Please reopen.');
+        }
       }
       // Verify the row really exists before claiming success.
       final check = await app.db!.list(
@@ -724,7 +865,10 @@ class _TabbedModuleState extends State<TabbedModule>
   @override
   void initState() {
     super.initState();
-    _index = widget.initialIndex.clamp(0, widget.tabs.length - 1);
+    // clamp(0, -1) throws for an empty tab list before build's guard.
+    _index = widget.tabs.isEmpty
+        ? 0
+        : widget.initialIndex.clamp(0, widget.tabs.length - 1);
     _tabs = TabController(length: widget.tabs.length, vsync: this, initialIndex: _index);
     _pages = PageController(initialPage: _index);
   }
@@ -737,7 +881,7 @@ class _TabbedModuleState extends State<TabbedModule>
   }
 
   void _select(int i) {
-    if (i == _index) return;
+    if (i == _index || i < 0 || i >= widget.tabs.length) return;
     setState(() => _index = i);
     _tabs.animateTo(i);
     _pages.jumpToPage(i);

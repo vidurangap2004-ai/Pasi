@@ -18,6 +18,8 @@ import 'features/feed_screen.dart' show FeedScreen;
 import 'features/games.dart' show GamesScreen;
 import 'features/tour.dart' show GuidedTour, MiraMascot;
 import 'features/finance.dart';
+import 'features/generic_module.dart'
+    show disposeControllersLater, parseAmount;
 import 'features/modules.dart';
 import 'features/planner.dart';
 import 'features/study.dart';
@@ -146,8 +148,8 @@ class _AppState extends ConsumerState<MyLifeApp> {
       title: 'MyLife OS',
       debugShowCheckedModeBanner: false,
       themeMode: app.themeMode,
-      theme: _appTheme(Brightness.light),
-      darkTheme: _appTheme(Brightness.dark),
+      theme: appTheme(Brightness.light),
+      darkTheme: appTheme(Brightness.dark),
       builder: (context, child) {
         final scale = app.settings['large_font'] == 'true' ? 1.25 : 1.0;
         return MediaQuery(
@@ -224,7 +226,7 @@ const _limeGreen = Color(0xFF8FE388);
 const _onLime = Color(0xFF142B0E);
 const _deepGreen = Color(0xFF2E7D1F);
 
-ThemeData _appTheme(Brightness brightness) {
+ThemeData appTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
   final base = ColorScheme.fromSeed(
     seedColor: const Color(0xFF5FAE4A),
@@ -767,12 +769,34 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
   }
 
   bool _onboardingShown = false;
+  // Double-tapping quick-add/search/feed used to stack two sheets or
+  // two pushed routes (back then landed on the same screen again).
+  bool _quickAddOpen = false;
+  bool _pushing = false;
+
+  Future<void> _pushOnce(Widget screen) async {
+    if (_pushing || !mounted) return;
+    _pushing = true;
+    try {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => screen),
+      );
+    } finally {
+      _pushing = false;
+    }
+  }
+
   Future<void> _showOnboarding(AppState app) async {
     if (_onboardingShown || !mounted) return;
     _onboardingShown = true;
     final nameCtrl = TextEditingController(text: app.profileName);
     var language = 'en'; // English-only interface
-    var currency = app.currency;
+    // A currency outside the dropdown items (imported settings)
+    // asserts in DropdownButtonFormField and crashes onboarding.
+    var currency = ['JPY', 'LKR', 'USD'].contains(app.currency)
+        ? app.currency
+        : 'JPY';
     var sample = false;
     final done = await showDialog<bool>(
       context: context,
@@ -849,7 +873,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       ),
     );
     final name = nameCtrl.text.trim();
-    nameCtrl.dispose();
+    disposeControllersLater([nameCtrl]);
     if (done != true) {
       _onboardingShown = false;
       return;
@@ -860,35 +884,39 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
     await app.setSetting('currency', currency);
     await app.setSetting('onboarding_done', 'true');
     final db = app.db;
-    if (sample && db != null) {
-      final today = DateTime.now();
-      final d =
-          '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
-      await db.insert('tasks', {
-        'kind': 'task',
-        'title': 'Review 10 Japanese words',
-        'category': 'Study',
-        'priority': 'medium',
-        'status': 'pending',
-        'due_at': d,
-        'recurrence': 'daily',
-        'reminder_offsets': '[]',
-      });
-      await db.insert('transactions', {
-        'type': 'expense',
-        'category': 'Food',
-        'title': 'Example: lunch',
-        'amount': 800,
-        'date': d,
-        'account': 'Cash',
-      });
-      await db.insert('budgets', {
-        'title': 'Food budget',
-        'category': 'Food',
-        'amount': 40000,
-        'extra': '{}',
-      });
-    }
+    // Sample data is optional: a DB failure here must not become an
+    // unhandled exception or block the tour after onboarding saved.
+    try {
+      if (sample && db != null) {
+        final today = DateTime.now();
+        final d =
+            '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+        await db.insert('tasks', {
+          'kind': 'task',
+          'title': 'Review 10 Japanese words',
+          'category': 'Study',
+          'priority': 'medium',
+          'status': 'pending',
+          'due_at': d,
+          'recurrence': 'daily',
+          'reminder_offsets': '[]',
+        });
+        await db.insert('transactions', {
+          'type': 'expense',
+          'category': 'Food',
+          'title': 'Example: lunch',
+          'amount': 800,
+          'date': d,
+          'account': 'Cash',
+        });
+        await db.insert('budgets', {
+          'title': 'Food budget',
+          'category': 'Food',
+          'amount': 40000,
+          'extra': '{}',
+        });
+      }
+    } catch (_) {}
     app.bump();
     if (mounted && app.settings['tour_done'] != 'true') {
       await Navigator.push(
@@ -899,6 +927,16 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
   }
 
   Future<void> _quickAdd(BuildContext context, AppState app) async {
+    if (_quickAddOpen) return;
+    _quickAddOpen = true;
+    try {
+      await _quickAddInner(context, app);
+    } finally {
+      _quickAddOpen = false;
+    }
+  }
+
+  Future<void> _quickAddInner(BuildContext context, AppState app) async {
     final choice = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -1023,7 +1061,9 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
             ),
             FilledButton(
               onPressed: () {
-                final amount = double.tryParse(amountCtrl.text.trim().replaceAll(',', ''));
+                // parseAmount rejects NaN/Infinity, which used to pass
+                // the `amount <= 0` check and get stored.
+                final amount = parseAmount(amountCtrl.text);
                 if (titleCtrl.text.trim().isEmpty) {
                   setS(
                     () => error = app.l.tr(
@@ -1052,10 +1092,8 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       ),
     );
     final title = titleCtrl.text.trim();
-    final amount =
-        double.tryParse(amountCtrl.text.trim().replaceAll(',', '')) ?? 0;
-    titleCtrl.dispose();
-    amountCtrl.dispose();
+    final amount = parseAmount(amountCtrl.text) ?? 0;
+    disposeControllersLater([titleCtrl, amountCtrl]);
     if (saved != true || title.isEmpty) return;
     final now = DateTime.now();
     final date =
@@ -1259,10 +1297,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
           IconButton(
             icon: const Icon(Icons.search),
             tooltip: app.l.t('search'),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => GlobalSearchScreen(goTo: _go)),
-            ),
+            onPressed: () => _pushOnce(GlobalSearchScreen(goTo: _go)),
           ),
         ],
         title: Text(
@@ -1337,10 +1372,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
               title: Text(app.l.t('feed')),
               onTap: () {
                 Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => FeedScreen(goTo: _go)),
-                );
+                _pushOnce(FeedScreen(goTo: _go));
               },
             ),
             for (var i = 0; i < modules.length; i++)

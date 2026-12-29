@@ -23,6 +23,13 @@ class StrokeChar {
       strokePaths.map(parseSvgPath).toList(growable: false);
 }
 
+List<Offset> _parseNumbers(Object? raw) => [
+  if (raw is List)
+    for (final e in raw)
+      if (e is List && e.length >= 2 && e[0] is num && e[1] is num)
+        Offset((e[0] as num).toDouble(), (e[1] as num).toDouble()),
+];
+
 class StrokeData {
   static Map<String, StrokeChar>? _bundled;
 
@@ -38,10 +45,7 @@ class StrokeData {
         StrokeChar(
           char,
           ((m['strokes'] as List?) ?? const []).map((e) => '$e').toList(),
-          ((m['numbers'] as List?) ?? const []).map((e) {
-            final pair = (e as List).cast<num>();
-            return Offset(pair[0].toDouble(), pair[1].toDouble());
-          }).toList(),
+          _parseNumbers(m['numbers']),
         ),
       );
     });
@@ -50,6 +54,9 @@ class StrokeData {
 
   /// Bundled first, then on-device cache, then one online KanjiVG fetch.
   static Future<StrokeChar> load(String char) async {
+    if (char.isEmpty) {
+      throw IntegrationException('No character to load.');
+    }
     final all = await bundled();
     final hit = all[char];
     if (hit != null) return hit;
@@ -64,10 +71,7 @@ class StrokeData {
         return StrokeChar(
           char,
           ((m['strokes'] as List?) ?? const []).map((e) => '$e').toList(),
-          ((m['numbers'] as List?) ?? const []).map((e) {
-            final pair = (e as List).cast<num>();
-            return Offset(pair[0].toDouble(), pair[1].toDouble());
-          }).toList(),
+          _parseNumbers(m['numbers']),
         );
       } catch (_) {
         // fall through to online fetch
@@ -112,27 +116,38 @@ class StrokeData {
   final pathRe = RegExp(
     '<path[^>]*id="kvg:$codepoint-s(\\d+)"[^>]*d="([^"]+)"',
   );
+  // tryParse: network SVG with a huge stroke number / malformed
+  // coordinate ("1.2.3" matches [\d.]+) must skip, not throw.
   final found = <(int, String)>[
     for (final m in pathRe.allMatches(svg))
-      (int.parse(m.group(1)!), m.group(2)!),
+      if (int.tryParse(m.group(1)!) != null)
+        (int.parse(m.group(1)!), m.group(2)!),
   ]..sort((a, b) => a.$1.compareTo(b.$1));
   final numRe = RegExp(
     r'<text transform="matrix\(1 0 0 1 ([\d.]+) ([\d.]+)\)">(\d+)</text>',
   );
   final nums = <(int, Offset)>[
     for (final m in numRe.allMatches(svg))
-      (
-        int.parse(m.group(3)!),
-        Offset(double.parse(m.group(1)!), double.parse(m.group(2)!)),
-      ),
+      if (int.tryParse(m.group(3)!) != null &&
+          double.tryParse(m.group(1)!) != null &&
+          double.tryParse(m.group(2)!) != null)
+        (
+          int.parse(m.group(3)!),
+          Offset(double.parse(m.group(1)!), double.parse(m.group(2)!)),
+        ),
   ]..sort((a, b) => a.$1.compareTo(b.$1));
   return (found.map((e) => e.$2).toList(), nums.map((e) => e.$2).toList());
+}
+
+class _TruncatedPath implements Exception {
+  const _TruncatedPath();
 }
 
 /// Parses an SVG path (KanjiVG subset: M/m L/l H/h V/v C/c S/s Q/q T/t Z/z)
 /// into a sampled polyline. Curves are sampled so animation and scoring
 /// can work with plain points.
 List<Offset> parseSvgPath(String d, {int curveSteps = 24}) {
+  if (curveSteps < 1) curveSteps = 1; // 0 divided into Infinity points
   final tokens = RegExp(
     r'[MmLlHhVvCcSsQqTtZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?',
   ).allMatches(d).map((m) => m.group(0)!).toList();
@@ -145,7 +160,17 @@ List<Offset> parseSvgPath(String d, {int curveSteps = 24}) {
   Offset? prevQuadControl;
 
   bool isCmd(String t) => RegExp(r'^[A-Za-z]$').hasMatch(t);
-  double num() => double.parse(tokens[i++]);
+  // Truncated path (e.g. "M 10") used to RangeError on tokens[i++];
+  // a missing/non-finite coordinate ends parsing with what we have.
+  double num() {
+    if (i >= tokens.length || isCmd(tokens[i])) {
+      throw const _TruncatedPath();
+    }
+    final v = double.tryParse(tokens[i++]);
+    if (v == null || !v.isFinite) throw const _TruncatedPath();
+    return v;
+  }
+
   Offset point(bool relative) {
     final p = Offset(num(), num());
     return relative ? current + p : p;
@@ -191,64 +216,68 @@ List<Offset> parseSvgPath(String d, {int curveSteps = 24}) {
     current = end;
   }
 
-  while (i < tokens.length) {
-    if (isCmd(tokens[i])) {
-      cmd = tokens[i++];
-      if (cmd == 'Z' || cmd == 'z') {
-        current = start;
-        points.add(current);
-        continue;
+  try {
+    while (i < tokens.length) {
+      if (isCmd(tokens[i])) {
+        cmd = tokens[i++];
+        if (cmd == 'Z' || cmd == 'z') {
+          current = start;
+          points.add(current);
+          continue;
+        }
+      }
+      if (cmd.isEmpty) break;
+      final rel = cmd == cmd.toLowerCase();
+      switch (cmd.toUpperCase()) {
+        case 'M':
+          current = point(rel);
+          start = current;
+          points.add(current);
+          prevCubicControl = prevQuadControl = null;
+          // Subsequent coordinate pairs are implicit lineto.
+          cmd = rel ? 'l' : 'L';
+        case 'L':
+          current = point(rel);
+          points.add(current);
+          prevCubicControl = prevQuadControl = null;
+        case 'H':
+          final x = num();
+          current = Offset(rel ? current.dx + x : x, current.dy);
+          points.add(current);
+          prevCubicControl = prevQuadControl = null;
+        case 'V':
+          final y = num();
+          current = Offset(current.dx, rel ? current.dy + y : y);
+          points.add(current);
+          prevCubicControl = prevQuadControl = null;
+        case 'C':
+          final c1 = point(rel);
+          final c2 = point(rel);
+          final end = point(rel);
+          addCubic(c1, c2, end);
+        case 'S':
+          final reflected = prevCubicControl == null
+              ? current
+              : current * 2 - prevCubicControl!;
+          final c2 = point(rel);
+          final end = point(rel);
+          addCubic(reflected, c2, end);
+        case 'Q':
+          final c = point(rel);
+          final end = point(rel);
+          addQuad(c, end);
+        case 'T':
+          final reflected = prevQuadControl == null
+              ? current
+              : current * 2 - prevQuadControl!;
+          final end = point(rel);
+          addQuad(reflected, end);
+        default:
+          i = tokens.length;
       }
     }
-    if (cmd.isEmpty) break;
-    final rel = cmd == cmd.toLowerCase();
-    switch (cmd.toUpperCase()) {
-      case 'M':
-        current = point(rel);
-        start = current;
-        points.add(current);
-        prevCubicControl = prevQuadControl = null;
-        // Subsequent coordinate pairs are implicit lineto.
-        cmd = rel ? 'l' : 'L';
-      case 'L':
-        current = point(rel);
-        points.add(current);
-        prevCubicControl = prevQuadControl = null;
-      case 'H':
-        final x = num();
-        current = Offset(rel ? current.dx + x : x, current.dy);
-        points.add(current);
-        prevCubicControl = prevQuadControl = null;
-      case 'V':
-        final y = num();
-        current = Offset(current.dx, rel ? current.dy + y : y);
-        points.add(current);
-        prevCubicControl = prevQuadControl = null;
-      case 'C':
-        final c1 = point(rel);
-        final c2 = point(rel);
-        final end = point(rel);
-        addCubic(c1, c2, end);
-      case 'S':
-        final reflected = prevCubicControl == null
-            ? current
-            : current * 2 - prevCubicControl!;
-        final c2 = point(rel);
-        final end = point(rel);
-        addCubic(reflected, c2, end);
-      case 'Q':
-        final c = point(rel);
-        final end = point(rel);
-        addQuad(c, end);
-      case 'T':
-        final reflected = prevQuadControl == null
-            ? current
-            : current * 2 - prevQuadControl!;
-        final end = point(rel);
-        addQuad(reflected, end);
-      default:
-        i = tokens.length;
-    }
+  } on _TruncatedPath {
+    // Keep the points parsed so far.
   }
   return points;
 }
@@ -284,13 +313,17 @@ StrokeScore scoreStrokes(
     final e = expected[s];
     final u = drawn[s];
     if (e.length < 2 || u.length < 2) continue;
-    double prox(Offset a, Offset b) => math.max(0, 1 - (a - b).distance / 45);
+    double prox(Offset a, Offset b) {
+      final d = (a - b).distance;
+      return d.isFinite ? math.max(0, 1 - d / 45) : 0;
+    }
+
     final startScore = prox(e.first, u.first);
     final endScore = prox(e.last, u.last);
     final eDir = e.last - e.first;
     final uDir = u.last - u.first;
     final denom = eDir.distance * uDir.distance;
-    final dirScore = denom == 0
+    final dirScore = (denom == 0 || !denom.isFinite)
         ? 0.5
         : ((eDir.dx * uDir.dx + eDir.dy * uDir.dy) / denom + 1) / 2;
     Offset centroid(List<Offset> pts) =>
@@ -311,7 +344,8 @@ StrokeScore scoreStrokes(
   final countPenalty =
       (drawn.length - expected.length).abs() / math.max(1, expected.length);
   final raw = n == 0 ? 0.0 : total / n;
-  final score = (raw * (1 - math.min(0.5, countPenalty)) * 100).round();
+  final rawScore = raw * (1 - math.min(0.5, countPenalty)) * 100;
+  final score = rawScore.isFinite ? rawScore.round() : 0;
   if (feedback.isEmpty) {
     feedback.add(
       score >= 75

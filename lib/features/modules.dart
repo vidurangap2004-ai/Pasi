@@ -309,11 +309,8 @@ Future<void> _editDoc(
       ),
     ),
   );
-  void disposeAll() {
-    for (final c in [title, issue, expiry, tags, note]) {
-      c.dispose();
-    }
-  }
+  void disposeAll() =>
+      disposeControllersLater([title, issue, expiry, tags, note]);
 
   if (saved != true || title.text.trim().isEmpty) {
     disposeAll();
@@ -800,11 +797,8 @@ class _ShiftsState extends ConsumerState<_Shifts> {
         ),
       ),
     );
-    void disposeAll() {
-      for (final c in [employer, start, end, wage, breakM]) {
-        c.dispose();
-      }
-    }
+    void disposeAll() =>
+        disposeControllersLater([employer, start, end, wage, breakM]);
 
     if (saved != true) {
       disposeAll();

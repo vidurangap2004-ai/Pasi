@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../core/app_state.dart';
 import '../core/control_center.dart';
+import 'generic_module.dart' show disposeControllersLater;
 
 /// Builds the Control Center bound to the app's settings storage.
 ControlCenter controlCenterFor(AppState app) => ControlCenter(
@@ -62,13 +63,25 @@ Future<void> showReportProblem(BuildContext context, AppState app) async {
           icon: const Icon(Icons.copy, size: 18),
           label: const Text('Copy report'),
           onPressed: () async {
-            final report = await cc.queueUserReport(controller.text);
-            await Clipboard.setData(ClipboardData(text: report));
-            if (ctx.mounted) {
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Report copied ✓')),
-              );
+            try {
+              final report = await cc.queueUserReport(controller.text);
+              await Clipboard.setData(ClipboardData(text: report));
+              if (ctx.mounted) {
+                Navigator.pop(ctx);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Report copied ✓')),
+                  );
+                }
+              }
+            } catch (_) {
+              if (ctx.mounted) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  const SnackBar(
+                    content: Text('Could not copy the report. Try again.'),
+                  ),
+                );
+              }
             }
           },
         ),
@@ -76,17 +89,27 @@ Future<void> showReportProblem(BuildContext context, AppState app) async {
           icon: const Icon(Icons.share, size: 18),
           label: const Text('Share report'),
           onPressed: () async {
-            final report = await cc.queueUserReport(controller.text);
-            if (ctx.mounted) Navigator.pop(ctx);
-            await SharePlus.instance.share(
-              ShareParams(text: report, subject: 'MyLife OS problem report'),
-            );
+            try {
+              final report = await cc.queueUserReport(controller.text);
+              if (ctx.mounted) Navigator.pop(ctx);
+              await SharePlus.instance.share(
+                ShareParams(text: report, subject: 'MyLife OS problem report'),
+              );
+            } catch (_) {
+              if (ctx.mounted) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  const SnackBar(
+                    content: Text('Could not share the report. Try copy.'),
+                  ),
+                );
+              }
+            }
           },
         ),
       ],
     ),
   );
-  controller.dispose();
+  disposeControllersLater([controller]);
 }
 
 /// Ready-made button for Settings / dashboard.

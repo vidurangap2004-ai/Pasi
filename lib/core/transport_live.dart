@@ -53,14 +53,14 @@ class StationPlace {
 
 /// 'odpt.Station:Toei.Asakusa.Sengakuji' -> 'Sengakuji',
 /// 'odpt.Operator:Toei' -> 'Toei'. Null/empty -> ''.
-String _shortId(Object? v) =>
-    '${v ?? ''}'.split(':').last.split('.').last;
+String _shortId(Object? v) => '${v ?? ''}'.split(':').last.split('.').last;
 
 List<TrainInfo> parseOdptTrainInfoList(Object? decoded) {
   if (decoded is! List) return const [];
   return decoded
+      .whereType<Map>()
       .map((e) {
-        final m = (e as Map).cast<String, Object?>();
+        final m = e.cast<String, Object?>();
         final text = m['odpt:trainInformationText'];
         return TrainInfo(
           _shortId(m['odpt:railway']),
@@ -75,14 +75,16 @@ List<TrainInfo> parseOdptTrainInfoList(Object? decoded) {
 
 List<LiveTrain> parseOdptTrains(Object? decoded) {
   if (decoded is! List) return const [];
-  return decoded.map((e) {
-    final m = (e as Map).cast<String, Object?>();
+  return decoded.whereType<Map>().map((e) {
+    final m = e.cast<String, Object?>();
     return LiveTrain(
       operator: _shortId(m['odpt:operator']),
       railway: _shortId(m['odpt:railway']),
       fromStation: _shortId(m['odpt:fromStation']),
       toStation: _shortId(m['odpt:toStation']),
-      delaySeconds: (m['odpt:delay'] as num?)?.round() ?? 0,
+      delaySeconds: m['odpt:delay'] is num && (m['odpt:delay'] as num).isFinite
+          ? (m['odpt:delay'] as num).round()
+          : 0,
       date: '${m['dc:date'] ?? ''}',
     );
   }).toList();
@@ -91,11 +93,13 @@ List<LiveTrain> parseOdptTrains(Object? decoded) {
 List<StationPlace> parseOdptStations(Object? decoded) {
   if (decoded is! List) return const [];
   final out = <StationPlace>[];
-  for (final e in decoded) {
-    final m = (e as Map).cast<String, Object?>();
-    final lat = (m['geo:lat'] as num?)?.toDouble();
-    final lon = (m['geo:long'] as num?)?.toDouble();
-    if (lat == null || lon == null) continue;
+  for (final e in decoded.whereType<Map>()) {
+    final m = e.cast<String, Object?>();
+    final lat = m['geo:lat'] is num ? (m['geo:lat'] as num).toDouble() : null;
+    final lon = m['geo:long'] is num ? (m['geo:long'] as num).toDouble() : null;
+    if (lat == null || lon == null || !lat.isFinite || !lon.isFinite) {
+      continue;
+    }
     final title = m['odpt:stationTitle'];
     final name = title is Map
         ? '${title['ja'] ?? title['en'] ?? m['dc:title'] ?? ''}'
@@ -135,9 +139,13 @@ class OdptLiveService {
           )
           .timeout(const Duration(seconds: 25));
     } on TimeoutException {
-      throw IntegrationException('ODPT timed out. Check your connection and tap Retry.');
+      throw IntegrationException(
+        'ODPT timed out. Check your connection and tap Retry.',
+      );
     } catch (_) {
-      throw IntegrationException('Network error (offline?). Check your connection and tap Retry.');
+      throw IntegrationException(
+        'Network error (offline?). Check your connection and tap Retry.',
+      );
     }
     if (res.statusCode == 401 || res.statusCode == 403) {
       throw IntegrationException(
@@ -220,14 +228,19 @@ class NearbyService {
     double lat,
     double lon,
   ) {
-    final elements = (json['elements'] as List?) ?? const [];
+    final elements = json['elements'] is List
+        ? json['elements'] as List
+        : const [];
     final out = <StationPlace>[];
-    for (final e in elements) {
-      final m = (e as Map).cast<String, Object?>();
-      final elat = (m['lat'] as num?)?.toDouble();
-      final elon = (m['lon'] as num?)?.toDouble();
-      if (elat == null || elon == null) continue;
-      final tags = ((m['tags'] as Map?) ?? const {}).cast<String, Object?>();
+    for (final e in elements.whereType<Map>()) {
+      final m = e.cast<String, Object?>();
+      final elat = m['lat'] is num ? (m['lat'] as num).toDouble() : null;
+      final elon = m['lon'] is num ? (m['lon'] as num).toDouble() : null;
+      if (elat == null || elon == null || !elat.isFinite || !elon.isFinite) {
+        continue;
+      }
+      final tags = (m['tags'] is Map ? m['tags'] as Map : const {})
+          .cast<String, Object?>();
       final kind = tags['railway'] == 'station'
           ? 'station'
           : tags['railway'] == 'tram_stop'
@@ -311,12 +324,14 @@ class NearbyService {
     }
     final decoded = jsonDecode(utf8.decode(res.bodyBytes));
     if (decoded is! List) return const [];
-    return decoded.map((e) {
-      final m = (e as Map).cast<String, Object?>();
+    return decoded.whereType<Map>().map((e) {
+      final m = e.cast<String, Object?>();
+      final lat = double.tryParse('${m['lat']}');
+      final lon = double.tryParse('${m['lon']}');
       return StationPlace(
         name: '${m['display_name'] ?? ''}',
-        lat: double.tryParse('${m['lat']}') ?? 0,
-        lon: double.tryParse('${m['lon']}') ?? 0,
+        lat: (lat != null && lat.isFinite) ? lat : 0,
+        lon: (lon != null && lon.isFinite) ? lon : 0,
         kind: 'place',
       );
     }).toList();
@@ -333,5 +348,7 @@ double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
           math.cos(lat2 * math.pi / 180) *
           math.sin(dLon / 2) *
           math.sin(dLon / 2);
-  return 2 * r * math.asin(math.sqrt(a));
+  if (!a.isFinite) return 0;
+  // Floating-point a can exceed 1 near antipodes; asin(>1) is NaN.
+  return 2 * r * math.asin(math.sqrt(a.clamp(0.0, 1.0)));
 }

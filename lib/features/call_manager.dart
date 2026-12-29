@@ -352,6 +352,7 @@ class _TranslatorState extends ConsumerState<TranslatorScreen> {
   ];
 
   Future<void> _translate(String text) async {
+    if (!mounted) return;
     final l = L10n(ref.read(appStateProvider).language);
     if (text.trim().isEmpty) {
       setState(
@@ -509,6 +510,7 @@ class _TranslatorState extends ConsumerState<TranslatorScreen> {
                   }
                   return;
                 }
+                if (!mounted) return;
                 await _speech.listen(
                   listenOptions: SpeechListenOptions(
                     localeId: _from == 'Japanese'

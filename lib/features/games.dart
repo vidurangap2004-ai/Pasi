@@ -144,18 +144,23 @@ Future<void> recordScore(
     HapticFeedback.lightImpact();
   }
   if (study) {
-    await app.db?.insert('study_progress', {
-      'item_key': 'game:$game:${today.millisecondsSinceEpoch}',
-      'item_type': 'game',
-      'level': game,
-      'interval_days': 0,
-      'ease': 2.5,
-      'repetitions': 1,
-      'correct': score,
-      'wrong': 0,
-      'next_review':
-          '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}',
-    });
+    try {
+      await app.db?.insert('study_progress', {
+        'item_key': 'game:$game:${today.millisecondsSinceEpoch}',
+        'item_type': 'game',
+        'level': game,
+        'interval_days': 0,
+        'ease': 2.5,
+        'repetitions': 1,
+        'correct': score,
+        'wrong': 0,
+        'next_review':
+            '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}',
+      });
+    } catch (_) {
+      // recordScore is called unawaited from game taps; a DB failure
+      // must not become an uncaught async error.
+    }
   }
   app.bump();
 }
@@ -347,11 +352,14 @@ class _SnakeState extends ConsumerState<SnakeGame> {
   void _tick() {
     if (_paused || _over || !mounted) return;
     final head = (_snake.first.$1 + _dir.$1, _snake.first.$2 + _dir.$2);
+    // The tail cell vacates this tick (unless eating), so moving into
+    // it is not a collision.
+    final body = head == _food ? _snake : _snake.sublist(0, _snake.length - 1);
     if (head.$1 < 0 ||
         head.$1 >= _n ||
         head.$2 < 0 ||
         head.$2 >= _n ||
-        _snake.contains(head)) {
+        body.contains(head)) {
       setState(() => _over = true);
       recordScore(ref.read(appStateProvider), 'Snake සර්පයා', _snake.length);
       return;
@@ -359,9 +367,18 @@ class _SnakeState extends ConsumerState<SnakeGame> {
     setState(() {
       _snake = [head, ..._snake];
       if (head == _food) {
-        do {
-          _food = (_rng.nextInt(_n), _rng.nextInt(_n));
-        } while (_snake.contains(_food));
+        // Pick from free cells: rejection sampling loops forever once
+        // the snake fills the board (a perfect game froze the app).
+        final free = [
+          for (var r = 0; r < _n; r++)
+            for (var c = 0; c < _n; c++)
+              if (!_snake.contains((r, c))) (r, c),
+        ];
+        if (free.isEmpty) {
+          _over = true;
+        } else {
+          _food = free[_rng.nextInt(free.length)];
+        }
       } else {
         _snake.removeLast();
       }
@@ -577,8 +594,8 @@ class _SudokuState extends ConsumerState<SudokuGame> {
       title: solved ? 'Sudoku · සම්පූර්ණයි! 🎉' : 'Sudoku',
       child: Column(
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          Wrap(
+            alignment: WrapAlignment.center,
             children: [
               for (final (label, remove) in [
                 ('Easy', 30),
@@ -688,8 +705,9 @@ class _MinesweeperState extends ConsumerState<MinesweeperGame> {
           : 'Minesweeper',
       child: Column(
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               FilterChip(
                 label: const Text('🚩 Flag mode'),

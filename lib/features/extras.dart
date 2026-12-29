@@ -37,6 +37,7 @@ class _PomodoroState extends ConsumerState<PomodoroScreen> {
       return;
     }
     setState(() => _running = true);
+    _timer?.cancel(); // never two periodic timers
     _timer = Timer.periodic(const Duration(seconds: 1), (t) async {
       if (!mounted) return;
       if (_secondsLeft <= 1) {
@@ -62,20 +63,27 @@ class _PomodoroState extends ConsumerState<PomodoroScreen> {
           // Notification failure must not break the timer.
         }
         // Log study session progress (skipped silently if the DB failed).
-        if (!wasBreak) {
+        // ref.read after dispose throws, so re-check mounted after the
+        // notification await above.
+        if (!wasBreak && mounted) {
           final app = ref.read(appStateProvider);
-          await app.db?.insert('study_progress', {
-            'item_key': 'pomodoro:${DateTime.now().millisecondsSinceEpoch}',
-            'item_type': 'pomodoro',
-            'level': _focus,
-            'interval_days': 0,
-            'ease': 2.5,
-            'repetitions': 1,
-            'correct': 1,
-            'wrong': 0,
-            'next_review': fmtDate(DateTime.now()),
-          });
-          app.bump();
+          try {
+            await app.db?.insert('study_progress', {
+              'item_key': 'pomodoro:${DateTime.now().millisecondsSinceEpoch}',
+              'item_type': 'pomodoro',
+              'level': _focus,
+              'interval_days': 0,
+              'ease': 2.5,
+              'repetitions': 1,
+              'correct': 1,
+              'wrong': 0,
+              'next_review': fmtDate(DateTime.now()),
+            });
+            app.bump();
+          } catch (_) {
+            // Logging a session must not surface as an uncaught error
+            // from a timer callback.
+          }
         }
         return;
       }

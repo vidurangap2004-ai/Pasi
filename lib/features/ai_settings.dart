@@ -25,7 +25,7 @@ import 'tour.dart' show GuidedTour, MiraMascot;
 import 'report_problem.dart';
 import '../core/control_center.dart';
 import 'integrations_screen.dart' show IntegrationsScreen;
-import 'generic_module.dart' show confirmDialog;
+import 'generic_module.dart' show confirmDialog, disposeControllersLater;
 import 'study_data.dart';
 import 'kana_keyboard.dart';
 
@@ -59,6 +59,7 @@ class _AiState extends ConsumerState<AiScreen> {
   bool _celebrate = false;
   Timer? _streamTimer;
   Timer? _celebrateTimer;
+  final _speech = SpeechToText();
 
   /// Last provider/static answers, so a repeated question replies
   /// instantly instead of waiting on the network again.
@@ -104,7 +105,9 @@ class _AiState extends ConsumerState<AiScreen> {
       );
       if (rows == null || rows.isEmpty || !mounted) return;
       final msgs = rows.reversed
-          .map((r) => _Msg('${r['role'] ?? 'assistant'}', '${r['message'] ?? ''}'))
+          .map(
+            (r) => _Msg('${r['role'] ?? 'assistant'}', '${r['message'] ?? ''}'),
+          )
           .where((m) => m.text.trim().isNotEmpty)
           .toList();
       if (msgs.isEmpty) return;
@@ -123,6 +126,7 @@ class _AiState extends ConsumerState<AiScreen> {
   void dispose() {
     _streamTimer?.cancel();
     _celebrateTimer?.cancel();
+    _speech.stop(); // mic must not keep listening after leaving chat
     _input.dispose();
     _inputFocus.dispose();
     _scroll.dispose();
@@ -164,8 +168,17 @@ class _AiState extends ConsumerState<AiScreen> {
       body: Column(
         children: [
           ListTile(
-            leading: MiraMascot(size: 72, alive: true, thinking: _typing, celebrate: _celebrate),
-            title: Text('Mira — ${app.l.t('ai')}'),
+            leading: MiraMascot(
+              size: 72,
+              alive: true,
+              thinking: _typing,
+              celebrate: _celebrate,
+            ),
+            title: Text(
+              'Mira — ${app.l.t('ai')}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             subtitle: Text(
               _typing ? 'Mira is thinking…' : 'App AI · $_lastProvider',
               maxLines: 1,
@@ -181,7 +194,7 @@ class _AiState extends ConsumerState<AiScreen> {
                 ),
                 IconButton(
                   icon: const Icon(Icons.delete_sweep_outlined),
-              tooltip: app.l.tr('Chat එක මකන්න', 'Clear chat', 'チャットを消去'),
+                  tooltip: app.l.tr('Chat එක මකන්න', 'Clear chat', 'チャットを消去'),
                   onPressed: _typing ? null : () => _clearChat(app),
                 ),
               ],
@@ -205,7 +218,11 @@ class _AiState extends ConsumerState<AiScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const MiraMascot(size: 48, alive: true, thinking: true),
+                            const MiraMascot(
+                              size: 48,
+                              alive: true,
+                              thinking: true,
+                            ),
                             const SizedBox(width: 8),
                             Text(
                               app.l.tr(
@@ -327,14 +344,13 @@ class _AiState extends ConsumerState<AiScreen> {
                                       ClipboardData(text: m.text),
                                     );
                                     if (context.mounted) {
-                                      ScaffoldMessenger.of(
-                                        context,
-                                      ).showSnackBar(
-                                        const SnackBar(
-                                          content: Text('Copied ✓'),
-                                          duration: Duration(seconds: 1),
-                                        ),
-                                      );
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                            const SnackBar(
+                                              content: Text('Copied ✓'),
+                                              duration: Duration(seconds: 1),
+                                            ),
+                                          );
                                     }
                                   },
                                 ),
@@ -353,10 +369,14 @@ class _AiState extends ConsumerState<AiScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.mail_outline, size: 16),
-                label: const Text('Ask Muse (email)'),
-                onPressed: () => _askMuse(app),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.mail_outline, size: 16),
+                  label: const Text('Ask Muse (email)'),
+                  onPressed: () => _askMuse(app),
+                ),
               ),
             ),
           ),
@@ -457,7 +477,9 @@ class _AiState extends ConsumerState<AiScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Write your question first, then tap Ask Muse (email).'),
+            content: Text(
+              'Write your question first, then tap Ask Muse (email).',
+            ),
           ),
         );
       }
@@ -547,8 +569,7 @@ class _AiState extends ConsumerState<AiScreen> {
   }
 
   Future<void> _voice(AppState app) async {
-    final speech = SpeechToText();
-    final available = await speech.initialize();
+    final available = await _speech.initialize();
     if (!available) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -557,7 +578,8 @@ class _AiState extends ConsumerState<AiScreen> {
       }
       return;
     }
-    await speech.listen(
+    if (!mounted) return;
+    await _speech.listen(
       listenOptions: SpeechListenOptions(
         localeId: app.l.lang == 'si'
             ? 'si_LK'
@@ -588,9 +610,8 @@ class _AiState extends ConsumerState<AiScreen> {
       await app.db?.clearTable('ai_conversations');
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('මකන්න බැරි වුණා: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('මකන්න බැරි වුණා: $e')));
       }
       return;
     }
@@ -701,7 +722,10 @@ class _AiState extends ConsumerState<AiScreen> {
       // Visible error, never silent (MyLife Core).
       _append(
         app,
-        _Msg('assistant', 'සමාවෙන්න, save කරන්න බැරි වුණා: $e\nනැවත උත්සාහ කරන්න.'),
+        _Msg(
+          'assistant',
+          'සමාවෙන්න, save කරන්න බැරි වුණා: $e\nනැවත උත්සාහ කරන්න.',
+        ),
       );
     }
   }
@@ -729,10 +753,7 @@ class _AiState extends ConsumerState<AiScreen> {
 
     final clarify = chatClarification(q);
     if (clarify != null) {
-      _append(
-        app,
-        _Msg('assistant', clarify, provider: 'App AI (on-device)'),
-      );
+      _append(app, _Msg('assistant', clarify, provider: 'App AI (on-device)'));
       return;
     }
     // Instant reply for a repeated question (cached last answers).
@@ -798,7 +819,7 @@ class _AiState extends ConsumerState<AiScreen> {
         );
       }
       final s = upcoming.first;
-      final st = DateTime.parse('${s['start_at']}');
+      final st = DateTime.tryParse('${s['start_at']}') ?? now;
       final en = DateTime.tryParse('${s['end_at'] ?? ''}');
       return (
         'ඊළඟ වැඩ මුරය: ${s['employer']} — ${fmtDate(st)} '
@@ -948,15 +969,16 @@ class _AiState extends ConsumerState<AiScreen> {
       };
       final chain = AiChain(
         cooldowns: cooldowns,
-        saveCooldown: (id, until) => app.setSetting('ai_cooldown_$id', '$until'),
+        saveCooldown: (id, until) =>
+            app.setSetting('ai_cooldown_$id', '$until'),
       );
       final result = await controlCenterFor(app).runNetwork(
         'ai_chat',
         () => askWithFallback(
-        chain,
-        attempts,
-        onDevice: () => _onDeviceFallback(app, q),
-        requireSinhala: wantSi,
+          chain,
+          attempts,
+          onDevice: () => _onDeviceFallback(app, q),
+          requireSinhala: wantSi,
         ),
         timeout: const Duration(seconds: 17),
         retries: 0,
@@ -1027,7 +1049,11 @@ class _AiState extends ConsumerState<AiScreen> {
       final db = app.db!;
       if (intent == SiIntent.money) {
         final tx = await db.list('transactions');
-        final m = summarizeFinance(tx, from: monthStart(now), to: monthEnd(now));
+        final m = summarizeFinance(
+          tx,
+          from: monthStart(now),
+          to: monthEnd(now),
+        );
         final cats = expenseByCategory(tx);
         final top = cats.entries.isEmpty
             ? null
@@ -1048,7 +1074,11 @@ class _AiState extends ConsumerState<AiScreen> {
           return d != null && isSameDay(d, now);
         }).toList();
         final tx = await db.list('transactions');
-        final m = summarizeFinance(tx, from: monthStart(now), to: monthEnd(now));
+        final m = summarizeFinance(
+          tx,
+          from: monthStart(now),
+          to: monthEnd(now),
+        );
         if (pending.isEmpty) {
           return 'අද කරන්න ඉතිරි වැඩ නැහැ, ඔක්කොම ඉවරයි! 🎉\n'
               'මේ මාසේ ශේෂය ${formatMoney(m.balance, app.currency)}.';
@@ -1114,7 +1144,6 @@ class _AiState extends ConsumerState<AiScreen> {
   }
 }
 
-
 // ---------- Settings ----------
 /// Animated thinking dots for the typing bubble.
 class _ThinkingDots extends StatefulWidget {
@@ -1145,7 +1174,10 @@ class _ThinkingDotsState extends State<_ThinkingDots>
       animation: _c,
       builder: (context, _) {
         final n = (_c.value * 3).floor() + 1;
-        return Text('.' * n, style: const TextStyle(fontWeight: FontWeight.bold));
+        return Text(
+          '.' * n,
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        );
       },
     );
   }
@@ -1275,10 +1307,7 @@ class SettingsScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 8),
         const Divider(height: 32),
-        Text(
-          'MyLife Connect',
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
+        Text('MyLife Connect', style: Theme.of(context).textTheme.titleMedium),
         const Text(
           'Our own backend gateway. Questions and error reports queue '
           'on this phone and sync when a backend URL and device token '
@@ -1325,14 +1354,9 @@ class SettingsScreen extends ConsumerWidget {
             'cute',
             'off',
           ], 'realistic'),
-          decoration: const InputDecoration(
-            labelText: 'Mira mascot style',
-          ),
+          decoration: const InputDecoration(labelText: 'Mira mascot style'),
           items: const [
-            DropdownMenuItem(
-              value: 'realistic',
-              child: Text('Realistic'),
-            ),
+            DropdownMenuItem(value: 'realistic', child: Text('Realistic')),
             DropdownMenuItem(value: 'cute', child: Text('Cute')),
             DropdownMenuItem(value: 'off', child: Text('Off')),
           ],
@@ -1360,9 +1384,7 @@ class SettingsScreen extends ConsumerWidget {
             '15',
             'never',
           ], '5'),
-          decoration: const InputDecoration(
-            labelText: 'Lock after (min)',
-          ),
+          decoration: const InputDecoration(labelText: 'Lock after (min)'),
           items: const [
             DropdownMenuItem(value: '0', child: Text('Immediately')),
             DropdownMenuItem(value: '1', child: Text('1')),
@@ -1462,9 +1484,9 @@ class SettingsScreen extends ConsumerWidget {
             await app.setSetting('language', 'en');
             await app.setSetting('currency', 'JPY');
             if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('All data deleted')),
-              );
+              ScaffoldMessenger.of(
+                context,
+              ).showSnackBar(const SnackBar(content: Text('All data deleted')));
             }
           },
         ),
@@ -1502,14 +1524,13 @@ class SettingsScreen extends ConsumerWidget {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('App lock (biometric/PIN)'),
-          subtitle: const Text('Asks for fingerprint/face/PIN when opening the app.'),
+          subtitle: const Text(
+            'Asks for fingerprint/face/PIN when opening the app.',
+          ),
           value: app.settings['app_lock'] == 'true',
           onChanged: (v) => app.setSetting('app_lock', '$v'),
         ),
-        Text(
-          'Reminders',
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
+        Text('Reminders', style: Theme.of(context).textTheme.titleMedium),
         const Text(
           'Reminds you 2 days before and on bill due dates, at '
           '80%/100% budget limits, on monthly report day and salary '
@@ -1652,7 +1673,7 @@ class SettingsScreen extends ConsumerWidget {
       ),
     );
     final raw = ctrl.text;
-    ctrl.dispose();
+    disposeControllersLater([ctrl]);
     if (ok != true || !context.mounted || app.db == null) return;
     Object? decoded;
     try {
@@ -1679,11 +1700,8 @@ class SettingsScreen extends ConsumerWidget {
     app.settings = await app.db!.allSettings();
     app.bump();
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Restore complete'),
-        ),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Restore complete')));
     }
   }
 }
