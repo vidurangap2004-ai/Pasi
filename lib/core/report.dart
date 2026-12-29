@@ -96,8 +96,17 @@ Future<Uint8List> buildMonthlyReportPdf({
     (m, c) => c.spent > m ? c.spent : m,
   );
 
-  final font = pw.Font.ttf(ByteData.view(sinhalaRegular.buffer));
-  final fontBold = pw.Font.ttf(ByteData.view(sinhalaBold.buffer));
+  bool validTtf(Uint8List b) =>
+      b.length > 1000 &&
+      ((b[0] == 0 && b[1] == 1 && b[2] == 0 && b[3] == 0) ||
+          String.fromCharCodes(b.take(4)) == 'true' ||
+          String.fromCharCodes(b.take(4)) == 'OTTO');
+  final font = validTtf(sinhalaRegular)
+      ? pw.Font.ttf(ByteData.view(sinhalaRegular.buffer))
+      : pw.Font.helvetica();
+  final fontBold = validTtf(sinhalaBold)
+      ? pw.Font.ttf(ByteData.view(sinhalaBold.buffer))
+      : pw.Font.helveticaBold();
   final doc = pw.Document();
   pw.TextStyle style({double size = 11, bool bold = false}) =>
       pw.TextStyle(font: bold ? fontBold : font, fontSize: size);
