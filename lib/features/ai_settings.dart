@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:http/http.dart' as http;
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../core/ai_chain.dart';
@@ -75,6 +77,21 @@ class _AiState extends ConsumerState<AiScreen> {
     super.initState();
     _chat.add(_Msg('assistant', _greeting));
     _loadHistory();
+    _prewarm();
+  }
+
+  /// Warm up free AI endpoints (DNS/TLS) while the user types, so the
+  /// first real question is faster. Fire-and-forget, short timeout.
+  void _prewarm() {
+    for (final url in [
+      'https://text.pollinations.ai/',
+      'https://api.llm7.io/',
+    ]) {
+      http
+          .get(Uri.parse(url))
+          .timeout(const Duration(seconds: 4))
+          .then((_) {}, onError: (_) {});
+    }
   }
 
   Future<void> _loadHistory() async {
@@ -337,8 +354,8 @@ class _AiState extends ConsumerState<AiScreen> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: OutlinedButton.icon(
-                icon: const Icon(Icons.open_in_new, size: 16),
-                label: const Text('Ask Muse'),
+                icon: const Icon(Icons.mail_outline, size: 16),
+                label: const Text('Ask Muse (email)'),
                 onPressed: () => _askMuse(app),
               ),
             ),
@@ -426,8 +443,10 @@ class _AiState extends ConsumerState<AiScreen> {
     );
   }
 
-  /// Copies the question and opens the share sheet so the user can
-  /// paste it into the Muse app. No unofficial Muse routing.
+  /// Ask Muse honestly via email: opens the mail app addressed to
+  /// Muse's mailbox with the question prefilled. Muse is not inside
+  /// the app; the answer comes back by email. Falls back to copy/share
+  /// when no mail app is available.
   Future<void> _askMuse(AppState app) async {
     var q = _input.text.trim();
     if (q.isEmpty) {
@@ -438,18 +457,35 @@ class _AiState extends ConsumerState<AiScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Write your question first, then tap Ask Muse.'),
+            content: Text('Write your question first, then tap Ask Muse (email).'),
           ),
         );
       }
       return;
     }
-    await Clipboard.setData(ClipboardData(text: q));
-    await SharePlus.instance.share(ShareParams(text: q));
+    final uri = Uri(
+      scheme: 'mailto',
+      path: 'viduranga-muse@muse.ai',
+      queryParameters: {'subject': 'MyLife OS question', 'body': q},
+    );
+    var opened = false;
+    try {
+      opened = await launchUrl(uri);
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened) {
+      await Clipboard.setData(ClipboardData(text: q));
+      await SharePlus.instance.share(ShareParams(text: q));
+    }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Question copied ✓ Paste it in the Muse app.'),
+        SnackBar(
+          content: Text(
+            opened
+                ? 'Email app opened — send it and Muse replies by email.'
+                : 'Question copied ✓ Email it to viduranga-muse@muse.ai',
+          ),
         ),
       );
     }
@@ -621,11 +657,42 @@ class _AiState extends ConsumerState<AiScreen> {
     try {
       final db = app.db;
       if (db == null) throw StateError('Database is not open');
-      final text = await saveChatAction(
-        action,
-        insert: db.insert,
-        currency: app.currency,
-      );
+      String text;
+      if (action.kind == ChatActionKind.deleteExpense ||
+          action.kind == ChatActionKind.editExpense) {
+        // Find the matching recent expense (by amount when given).
+        final rows = await db.list('transactions', limit: 50);
+        final expenses = rows.where((r) => r['type'] == 'expense').toList();
+        Map<String, Object?>? target;
+        for (final r in expenses) {
+          if (action.amount == null ||
+              ((r['amount'] as num?)?.toDouble() ?? -1) == action.amount) {
+            target = r;
+            break;
+          }
+        }
+        if (target == null) {
+          throw StateError('ගැලපෙන වියදමක් හමු වුණේ නැහැ');
+        }
+        final id = (target['id'] as num).toInt();
+        if (action.kind == ChatActionKind.deleteExpense) {
+          await db.delete('transactions', id);
+          text =
+              'Deleted ✓ වියදම: ${target['title']} '
+              '${formatMoney((target['amount'] as num?)?.toDouble() ?? 0, app.currency)}';
+        } else {
+          await db.update('transactions', id, {'amount': action.amount});
+          text =
+              'Updated ✓ ${target['title']} අලුත් ගාන '
+              '${formatMoney(action.amount ?? 0, app.currency)}';
+        }
+      } else {
+        text = await saveChatAction(
+          action,
+          insert: db.insert,
+          currency: app.currency,
+        );
+      }
       await db.audit('ai_chat_action', action.summarySi(app.currency));
       app.bump(); // lists refresh immediately (Data Engine)
       if (mounted) setState(() => m.actionState = 'done');
@@ -681,7 +748,7 @@ class _AiState extends ConsumerState<AiScreen> {
     _scrollToBottom();
     (String, String) result;
     try {
-      result = await _answer(app, q).timeout(const Duration(seconds: 29));
+      result = await _answer(app, q).timeout(const Duration(seconds: 18));
     } catch (_) {
       result = (await _onDeviceFallback(app, q), 'App AI (on-device)');
     }
@@ -775,17 +842,9 @@ class _AiState extends ConsumerState<AiScreen> {
     final attempts = <AiAttempt>[];
     final manual = app.settings['ai_mode'] == 'manual';
     final manualId = app.settings['ai_manual_provider'] ?? 'gemini';
-    String? contextSummary;
-    if (app.settings['ai_send_context'] == 'true') {
-      final tasks = await db.list('tasks');
-      final pending = tasks.where((t) => t['status'] != 'done').length;
-      final tx = await db.list('transactions');
-      final m = summarizeFinance(tx, from: monthStart(now), to: monthEnd(now));
-      contextSummary =
-          'Pending tasks: $pending. This month income '
-          '${formatMoney(m.income, app.currency)}, expenses '
-          '${formatMoney(m.expense, app.currency)}.';
-    }
+    // Personal app data is NEVER sent to AI providers (v1.0 privacy
+    // rule): personal questions are answered on-device above.
+    const String? contextSummary = null;
     final orderedIds = orderByPriority(
       AiProvider.values.map((p) => p.id).toList(),
       app.settings['ai_priority'],
@@ -882,7 +941,7 @@ class _AiState extends ConsumerState<AiScreen> {
         onDevice: () => _onDeviceFallback(app, q),
         requireSinhala: wantSi,
         ),
-        timeout: const Duration(seconds: 29),
+        timeout: const Duration(seconds: 17),
         retries: 0,
       );
       return (result.text, result.providerLabel);

@@ -56,7 +56,7 @@ class AiChain {
   /// cooldown or fails — caller then uses the on-device assistant.
   /// Hard overall deadline so chat never hangs >~28s however many
   /// providers are tried (each provider also has its own HTTP timeout).
-  static const overallDeadline = Duration(seconds: 28);
+  static const overallDeadline = Duration(seconds: 16);
 
   Future<void> _saveCooldownSafe(String id, int until) async {
     try {
@@ -102,6 +102,57 @@ class AiChain {
     }
     return null;
   }
+  /// Parallel race (v1.0 speed): all attempts start together, the
+  /// first GOOD answer wins (non-empty; Sinhala when [requireSinhala],
+  /// otherwise kept only as fallback while others finish). Losers are
+  /// abandoned (their HTTP may finish in background, result ignored).
+  /// Per-provider timeout [perProvider] keeps one slow free service
+  /// from holding the chat hostage.
+  Future<AiChainResult?> race(
+    List<AiAttempt> attempts, {
+    bool requireSinhala = false,
+    Duration perProvider = const Duration(seconds: 9),
+  }) async {
+    final active = attempts.where((a) => !inCooldown(a.id)).toList();
+    if (active.isEmpty) return null;
+    final tried = active.map((a) => a.id).toList();
+    final done = Completer<AiChainResult?>();
+    var remaining = active.length;
+    AiChainResult? weak;
+    void finishOne() {
+      remaining--;
+      if (remaining <= 0 && !done.isCompleted) done.complete(weak);
+    }
+    for (final attempt in active) {
+      () async {
+        try {
+          final text = await attempt.run().timeout(perProvider);
+          if (text.trim().isEmpty) return;
+          final r = AiChainResult(text, attempt.id, attempt.label, tried);
+          if (requireSinhala && !isMostlySinhala(text)) {
+            weak ??= r; // English answer: only if nobody gives Sinhala
+            return;
+          }
+          if (!done.isCompleted) done.complete(r);
+        } catch (e) {
+          final seconds = e is IntegrationException &&
+                  (e.statusCode == 402 || e.statusCode == 429)
+              ? 600
+              : 120;
+          final until =
+              _now().add(Duration(seconds: seconds)).millisecondsSinceEpoch;
+          cooldowns[attempt.id] = until;
+          unawaited(_saveCooldownSafe(attempt.id, until));
+        } finally {
+          finishOne();
+        }
+      }();
+    }
+    return done.future.timeout(
+      overallDeadline,
+      onTimeout: () => weak,
+    );
+  }
 }
 
 /// Orders provider ids by the user's saved priority, appending any
@@ -124,7 +175,7 @@ Future<AiChainResult> askWithFallback(
   required Future<String> Function() onDevice,
   bool requireSinhala = false,
 }) async {
-  final result = await chain.ask(attempts);
+  final result = await chain.race(attempts, requireSinhala: requireSinhala);
   if (result != null) {
     if (requireSinhala && !isMostlySinhala(result.text)) {
       // Provider answered in English despite Sinhala input: append a

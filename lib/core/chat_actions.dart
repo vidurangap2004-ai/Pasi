@@ -4,7 +4,7 @@
 // unit-testable. No personal data leaves the device for parsing.
 import 'logic.dart';
 
-enum ChatActionKind { expense, income, plan, shift }
+enum ChatActionKind { expense, income, plan, shift, note, shopping, reminder, deleteExpense, editExpense }
 
 class ChatAction {
   const ChatAction({
@@ -26,8 +26,12 @@ class ChatAction {
 
   String get table => switch (kind) {
     ChatActionKind.expense || ChatActionKind.income => 'transactions',
-    ChatActionKind.plan => 'tasks',
+    ChatActionKind.plan || ChatActionKind.reminder => 'tasks',
     ChatActionKind.shift => 'work_shifts',
+    ChatActionKind.note => 'library_items',
+    ChatActionKind.shopping => 'shopping_items',
+    ChatActionKind.deleteExpense ||
+    ChatActionKind.editExpense => 'transactions',
   };
 
   /// DB row matching the real table columns (Data Engine verify).
@@ -52,6 +56,41 @@ class ChatAction {
       'recurrence': 'none',
       'reminder_offsets': '[]',
       'note': 'AI chat',
+    },
+    ChatActionKind.note => {
+      'title': title,
+      'category': 'Note',
+      'status': 'saved',
+      'note': title,
+      'extra': '{"source":"AI chat"}',
+    },
+    ChatActionKind.shopping => {
+      'title': title,
+      'category': category,
+      'status': 'pending',
+      'amount': amount ?? 0,
+      'note': 'AI chat',
+    },
+    ChatActionKind.reminder => {
+      'kind': 'reminder',
+      'title': title,
+      'category': 'AI',
+      'priority': 'high',
+      'status': 'pending',
+      'due_at': when.toIso8601String(),
+      'start_at': when.toIso8601String(),
+      'recurrence': 'none',
+      'reminder_offsets': '[0]',
+      'note': 'AI chat reminder',
+    },
+    ChatActionKind.deleteExpense || ChatActionKind.editExpense => {
+      'type': 'expense',
+      'category': category,
+      'title': title,
+      'amount': amount ?? 0,
+      'date': fmtDate(when),
+      'note': 'AI chat',
+      'account': 'Cash',
     },
     ChatActionKind.shift => {
       'employer': title,
@@ -80,6 +119,13 @@ class ChatAction {
         'වැඩ මුරය: $title — $date $time සිට '
             '${(endWhen ?? when).hour.toString().padLeft(2, '0')}:'
             '${(endWhen ?? when).minute.toString().padLeft(2, '0')} දක්වා',
+      ChatActionKind.note => 'සටහන: $title',
+      ChatActionKind.shopping => 'සාප්පු ලැයිස්තුවට: $title',
+      ChatActionKind.reminder => 'මතක් කිරීම: $title — $date $time',
+      ChatActionKind.deleteExpense =>
+        'මකන්න: වියදම ${formatMoney(amount ?? 0, currency)} — $title',
+      ChatActionKind.editExpense =>
+        'වෙනස් කරන්න: වියදම අලුත් ගාන ${formatMoney(amount ?? 0, currency)} — $title',
     };
   }
 }
@@ -279,6 +325,55 @@ ChatAction? parseChatCommand(String raw, DateTime now) {
       endWhen: end,
       hourlyWage: wage,
     );
+  }
+
+
+  // --- Delete / edit expense ---
+  if (has(['මකන්න', 'delete', 'අයින් කරන්න']) &&
+      has(['වියදම', 'expense', 'අන්තිම'])) {
+    return ChatAction(
+      kind: ChatActionKind.deleteExpense,
+      title: _cleanTitle(q, ['මකන්න','delete','අයින් කරන්න','වියදම','expense','අන්තිම','එක','එකක්']).isEmpty
+          ? 'අන්තිම වියදම'
+          : _cleanTitle(q, ['මකන්න','delete','අයින් කරන්න','වියදම','expense','එක','එකක්']),
+      when: now,
+      amount: _amount(q),
+      category: _categoryFor(q, income: false),
+    );
+  }
+  if (has(['වෙනස් කරන්න', 'edit', 'හදන්න']) &&
+      has(['වියදම', 'expense']) &&
+      _amount(q) != null) {
+    return ChatAction(
+      kind: ChatActionKind.editExpense,
+      title: 'අන්තිම වියදම',
+      when: now,
+      amount: _amount(q),
+      category: _categoryFor(q, income: false),
+    );
+  }
+  // --- Note ---
+  if (has(['සටහන', 'note']) && addVerb && !isQuestion) {
+    var title = q.replaceAll(RegExp(r'(සටහනක්|සටහන|note එකක්|note|දාන්න|එකතු කරන්න|add)'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (title.isEmpty) title = 'Note';
+    return ChatAction(kind: ChatActionKind.note, title: title, when: now);
+  }
+  // --- Shopping item ---
+  if (has(['සාප්පු', 'shopping list', 'shopping එකට', 'ගන්න ඕනේ', 'ගන්න ඕනි']) &&
+      (addVerb || has(['ගන්න'])) && !isQuestion) {
+    var title = _cleanTitle(q, ['සාප්පු','shopping list','shopping','ලැයිස්තුවට','එකට','දාන්න','එකතු කරන්න','add','ගන්න ඕනේ','ගන්න ඕනි','ගන්න','එකක්','එක']);
+    if (title.isEmpty) title = 'Item';
+    return ChatAction(kind: ChatActionKind.shopping, title: title, when: now, category: _categoryFor(q, income: false));
+  }
+  // --- Reminder (before plan: මතක් කරන්න) ---
+  if (has(['මතක් කරන්න', 'remind', 'reminder එකක්']) && !isQuestion) {
+    final date = _dateFor(q, now, defaultTomorrow: false);
+    final t = _timeFor(q) ?? (9, 0);
+    var title = _cleanTitle(q, ['මතක් කරන්න','remind','reminder','දාන්න','එකක්','එක','හෙට','අද','උදේ','හවස','දහවල්','රාත්‍රී','ට']);
+    if (title.isEmpty) title = 'Reminder';
+    var when = DateTime(date.year, date.month, date.day, t.$1, t.$2);
+    if (when.isBefore(now) && !has(['හෙට','tomorrow'])) when = when.add(const Duration(days: 1));
+    return ChatAction(kind: ChatActionKind.reminder, title: title, when: when);
   }
 
   // --- Money ---
