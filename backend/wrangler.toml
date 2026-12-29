@@ -1,0 +1,20 @@
+# MyLife Connect — Cloudflare Worker config (template, NO secrets here).
+# Secrets DEVICE_TOKEN and MUSE_API_KEY are set in the Cloudflare
+# dashboard (Workers & Pages -> mylife-connect -> Settings -> Variables
+# and Secrets) — never in this file, never in chat. See README.md.
+
+name = "mylife-connect"
+main = "src/index.js"
+compatibility_date = "2026-12-29"
+workers_dev = true
+
+# D1 database: create it first (README step 2), then paste the
+# database_id Cloudflare shows you in place of the placeholder below.
+[[d1_databases]]
+binding = "DB"
+database_name = "mylife-connect"
+database_id = "PASTE-DATABASE-ID-HERE"
+
+# Daily retention cleanup (03:00 UTC).
+[triggers]
+crons = ["0 3 * * *"]

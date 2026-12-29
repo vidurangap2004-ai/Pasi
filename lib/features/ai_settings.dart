@@ -1274,6 +1274,49 @@ class SettingsScreen extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 8),
+        const Divider(height: 32),
+        Text(
+          'MyLife Connect',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const Text(
+          'Our own backend gateway. Questions and error reports queue '
+          'on this phone and sync when a backend URL and device token '
+          'are set. Muse checks at scheduled times — answers come back '
+          'in chat labelled Muse. This is not live; instant answers '
+          'come from App AI.',
+        ),
+        const SizedBox(height: 8),
+        TextFormField(
+          initialValue: app.settings['connect_backend_url'] ?? '',
+          decoration: const InputDecoration(
+            labelText: 'Backend URL (https://…workers.dev)',
+            border: OutlineInputBorder(),
+          ),
+          keyboardType: TextInputType.url,
+          onFieldSubmitted: (v) =>
+              app.setSetting('connect_backend_url', v.trim()),
+        ),
+        const SizedBox(height: 8),
+        TextFormField(
+          initialValue: app.settings['connect_device_token'] ?? '',
+          decoration: const InputDecoration(
+            labelText: 'Device token (from your Cloudflare secret)',
+            border: OutlineInputBorder(),
+          ),
+          obscureText: true,
+          onFieldSubmitted: (v) =>
+              app.setSetting('connect_device_token', v.trim()),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('MyLife Connect sync'),
+          subtitle: const Text(
+            'Off = nothing is sent; questions stay queued on this phone',
+          ),
+          value: app.settings['connect_enabled'] != 'false',
+          onChanged: (v) => app.setSetting('connect_enabled', '$v'),
+        ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
           isExpanded: true,
