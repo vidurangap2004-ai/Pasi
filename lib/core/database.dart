@@ -60,10 +60,25 @@ class AppDb {
     final dir = await getDatabasesPath();
     // Safety: copy existing DB before any migration so a corrupt/failed
     // migration never loses the only copy.
+    // Copying the whole DB on EVERY launch was a startup freeze on
+    // low-end phones. Only back up when a migration is actually due:
+    // SQLite stores user_version as a big-endian int32 at offset 60.
     try {
       final existing = File(p.join(dir, 'mylife_os.db'));
       if (await existing.exists()) {
-        await existing.copy(p.join(dir, 'mylife_os_backup.db'));
+        final raf = await existing.open();
+        try {
+          await raf.setPosition(60);
+          final b = await raf.read(4);
+          final version = b.length == 4
+              ? (b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]
+              : 0;
+          if (version > 0 && version < schemaVersion) {
+            await existing.copy(p.join(dir, 'mylife_os_backup.db'));
+          }
+        } finally {
+          await raf.close();
+        }
       }
     } catch (_) {}
     final db = await openDatabase(
@@ -199,9 +214,16 @@ class AppDb {
     String? where,
     List<Object?>? args,
     String orderBy = 'id DESC',
+    int? limit,
   }) async {
     _check(table);
-    return db.query(table, where: where, whereArgs: args, orderBy: orderBy);
+    return db.query(
+      table,
+      where: where,
+      whereArgs: args,
+      orderBy: orderBy,
+      limit: limit,
+    );
   }
 
   Future<int> insert(String table, Map<String, Object?> row) async {

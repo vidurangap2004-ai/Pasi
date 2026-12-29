@@ -606,24 +606,94 @@ class _State extends ConsumerState<GenericModuleScreen> {
 }
 
 /// Tabbed container for modules with several record types.
-class TabbedModule extends StatelessWidget {
+class TabbedModule extends StatefulWidget {
   const TabbedModule({super.key, required this.tabs});
   final List<(String, Widget)> tabs;
   @override
+  State<TabbedModule> createState() => _TabbedModuleState();
+}
+
+class _TabbedModuleState extends State<TabbedModule>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabs;
+  late final PageController _pages;
+  int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabs = TabController(length: widget.tabs.length, vsync: this);
+    _pages = PageController();
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    _pages.dispose();
+    super.dispose();
+  }
+
+  void _select(int i) {
+    if (i == _index) return;
+    setState(() => _index = i);
+    _tabs.animateTo(i);
+    _pages.jumpToPage(i);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (tabs.isEmpty) return const SizedBox.shrink();
-    return DefaultTabController(
-      length: tabs.length,
-      child: Column(
-        children: [
-          TabBar(
+    if (widget.tabs.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        // Pill tab bar like the reference apps.
+        Container(
+          margin: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: scheme.outlineVariant.withValues(alpha: 0.6),
+            ),
+          ),
+          child: TabBar(
+            controller: _tabs,
             isScrollable: true,
             tabAlignment: TabAlignment.start,
-            tabs: [for (final t in tabs) Tab(text: t.$1)],
+            dividerColor: Colors.transparent,
+            indicator: BoxDecoration(
+              color: scheme.primary,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            indicatorSize: TabBarIndicatorSize.tab,
+            labelColor: scheme.onPrimary,
+            unselectedLabelColor: scheme.onSurfaceVariant,
+            labelStyle: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+            ),
+            splashBorderRadius: BorderRadius.circular(999),
+            onTap: _select,
+            tabs: [for (final t in widget.tabs) Tab(text: t.$1, height: 42)],
           ),
-          Expanded(child: TabBarView(children: [for (final t in tabs) t.$2])),
-        ],
-      ),
+        ),
+        Expanded(
+          // Lazy: only the visible tab (and swipe neighbour) builds.
+          // TabBarView built every tab up front — Finance has 13 tabs,
+          // Study 11, each firing DB queries on open = freeze.
+          child: PageView.builder(
+            controller: _pages,
+            itemCount: widget.tabs.length,
+            onPageChanged: (i) {
+              if (i != _index) {
+                setState(() => _index = i);
+                _tabs.animateTo(i);
+              }
+            },
+            itemBuilder: (_, i) => widget.tabs[i].$2,
+          ),
+        ),
+      ],
     );
   }
 }

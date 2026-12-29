@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -46,22 +47,42 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
   Future<Map<String, Object?>> _load(AppState app) async {
     final db = app.db;
     if (db == null) return <String, Object?>{};
-    return {
-      'tasks': await db.list('tasks'),
-      'tx': await db.list('transactions'),
-      'shifts': await db.list('work_shifts', orderBy: 'start_at ASC'),
-      'docs': await db.list('documents', orderBy: 'expiry_date ASC'),
-      'progress': await db.list('study_progress'),
-      'habits': await db.list('habits'),
-      'wellness': await db.list('wellness_records'),
-      'budgets': await db.list('budgets'),
-      'bills': await db.list('bills'),
-      'routes': await db.list('transport_routes'),
-      'pantry': await db.list('pantry_items'),
-      'shopping': await db.list('shopping_items'),
-      'purchases': await db.list('purchases'),
-      'alarms': await db.list('alarms'),
-    };
+    // All tables in parallel with sane caps. The old version awaited
+    // 14 full-table queries one after another on every revision bump,
+    // which froze tab switches once real data accumulated.
+    final results = await Future.wait([
+      db.list('tasks', limit: 300),
+      db.list('transactions', limit: 1000),
+      db.list('work_shifts', orderBy: 'start_at ASC', limit: 100),
+      db.list('documents', orderBy: 'expiry_date ASC', limit: 100),
+      db.list('study_progress', limit: 500),
+      db.list('habits', limit: 100),
+      db.list('wellness_records', limit: 100),
+      db.list('budgets', limit: 100),
+      db.list('bills', limit: 100),
+      db.list('transport_routes', limit: 50),
+      db.list('pantry_items', limit: 200),
+      db.list('shopping_items', limit: 200),
+      db.list('purchases', limit: 100),
+      db.list('alarms', limit: 50),
+    ]);
+    const keys = [
+      'tasks',
+      'tx',
+      'shifts',
+      'docs',
+      'progress',
+      'habits',
+      'wellness',
+      'budgets',
+      'bills',
+      'routes',
+      'pantry',
+      'shopping',
+      'purchases',
+      'alarms',
+    ];
+    return {for (var i = 0; i < keys.length; i++) keys[i]: results[i]};
   }
 
   @override
@@ -138,7 +159,29 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
             );
           }
           if (!snap.hasData) {
-            return const Center(child: CircularProgressIndicator());
+            // Static skeleton (no shimmer animation burning frames).
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              children: [
+                Container(
+                  height: 210,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(28),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                for (var i = 0; i < 3; i++)
+                  Container(
+                    height: 92,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(28),
+                    ),
+                  ),
+              ],
+            );
           }
           final d = snap.data ?? <String, Object?>{};
           List<Map<String, Object?>> rows(String k) =>
@@ -225,7 +268,7 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                     .toList();
                 return Column(
                   children: [
-                    const WorldClockCard(),
+                    const RepaintBoundary(child: WorldClockCard()),
                     if (nextAlarms.isNotEmpty)
                       Card(
                         margin: const EdgeInsets.only(bottom: 12),
@@ -472,6 +515,10 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
           // Lazy slivers: header paints first, widget cards (some run
           // suggestion/insight logic) build only as they scroll in.
           return CustomScrollView(
+            scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
             slivers: [
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -604,7 +651,7 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.14),
+          color: Colors.white.withValues(alpha: 0.20),
           borderRadius: BorderRadius.circular(999),
         ),
         child: Row(
@@ -633,7 +680,7 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(28),
         child: Ink(
           decoration: BoxDecoration(
             gradient: const LinearGradient(
@@ -641,33 +688,28 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
               end: Alignment.bottomRight,
               colors: [Color(0xFF16301A), Color(0xFF2F6B26), Color(0xFF4E9A3D)],
             ),
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(28),
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(28),
             child: Stack(
               children: [
-                Positioned(
-                  right: -36,
-                  top: -48,
-                  child: Container(
-                    width: 150,
-                    height: 150,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white.withValues(alpha: 0.07),
-                    ),
+                // Photo-like scenic backdrop (mountains, sun, mist)
+                // painted once — static, cheap, no image download.
+                const Positioned.fill(
+                  child: RepaintBoundary(
+                    child: CustomPaint(painter: _ScenicPainter()),
                   ),
                 ),
-                Positioned(
-                  right: 36,
-                  bottom: -72,
-                  child: Container(
-                    width: 130,
-                    height: 130,
+                // Glass shading so text stays readable over the scene.
+                const Positioned.fill(
+                  child: DecoratedBox(
                     decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: _lime.withValues(alpha: 0.16),
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0x66000000), Color(0x00000000)],
+                      ),
                     ),
                   ),
                 ),
@@ -1089,4 +1131,110 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
       ),
     );
   }
+}
+
+/// Static scenic backdrop for the dashboard hero — layered mountain
+/// ridges, sun glow and mist, in the spirit of premium travel apps.
+/// Painted once (shouldRepaint false), zero per-frame cost.
+class _ScenicPainter extends CustomPainter {
+  const _ScenicPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    // Sky.
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF1D3B2A), Color(0xFF2F6B26), Color(0xFF7FB069)],
+        ).createShader(Offset.zero & size),
+    );
+    // Sun glow, top right.
+    final sun = Offset(w * 0.84, h * 0.20);
+    canvas.drawCircle(
+      sun,
+      h * 0.42,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFFFFF3B0).withValues(alpha: 0.85),
+            const Color(0xFFFFF3B0).withValues(alpha: 0),
+          ],
+        ).createShader(Rect.fromCircle(center: sun, radius: h * 0.42)),
+    );
+    canvas.drawCircle(sun, h * 0.075, Paint()..color = const Color(0xFFFFEC9E));
+    // Mountain ridges, far to near.
+    void ridge(double base, double amp, Color color, double seed) {
+      final path = Path()..moveTo(0, h);
+      for (var x = 0.0; x <= w; x += w / 24) {
+        final y =
+            base -
+            (math.sin(x / w * math.pi * 2.2 + seed) * 0.5 + 0.5) * amp -
+            (math.sin(x / w * math.pi * 5.1 + seed * 2) * 0.5 + 0.5) *
+                amp *
+                0.35;
+        path.lineTo(x, y);
+      }
+      path
+        ..lineTo(w, h)
+        ..close();
+      canvas.drawPath(path, Paint()..color = color);
+    }
+
+    ridge(
+      h * 0.78,
+      h * 0.34,
+      const Color(0xFF9DBE9C).withValues(alpha: 0.55),
+      1.2,
+    );
+    // Snow caps hint on the far ridge.
+    ridge(
+      h * 0.86,
+      h * 0.30,
+      const Color(0xFF4E7A45).withValues(alpha: 0.75),
+      3.4,
+    );
+    ridge(h * 1.02, h * 0.30, const Color(0xFF24401F), 5.6);
+    // Mist band.
+    canvas.drawRect(
+      Rect.fromLTWH(0, h * 0.58, w, h * 0.16),
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white.withValues(alpha: 0),
+            Colors.white.withValues(alpha: 0.20),
+            Colors.white.withValues(alpha: 0),
+          ],
+        ).createShader(Rect.fromLTWH(0, h * 0.58, w, h * 0.16)),
+    );
+    // Pine silhouettes along the bottom edge.
+    final pine = Paint()..color = const Color(0xFF16280F);
+    for (var i = 0; i < 9; i++) {
+      final x = w * (0.04 + i * 0.115);
+      final th = h * (0.16 + (i % 3) * 0.045);
+      final tree = Path()
+        ..moveTo(x, h)
+        ..lineTo(x + th * 0.20, h - th * 0.45)
+        ..lineTo(x + th * 0.08, h - th * 0.45)
+        ..lineTo(x + th * 0.26, h - th * 0.78)
+        ..lineTo(x + th * 0.12, h - th * 0.78)
+        ..lineTo(x + th * 0.30, h - th)
+        ..lineTo(x + th * 0.48, h - th * 0.78)
+        ..lineTo(x + th * 0.34, h - th * 0.78)
+        ..lineTo(x + th * 0.52, h - th * 0.45)
+        ..lineTo(x + th * 0.40, h - th * 0.45)
+        ..lineTo(x + th * 0.60, h)
+        ..close();
+      canvas.drawPath(tree, pine);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ScenicPainter old) => false;
 }

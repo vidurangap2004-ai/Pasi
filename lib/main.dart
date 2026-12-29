@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 // ignore: deprecated_member_use
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
@@ -256,13 +257,14 @@ ThemeData _appTheme(Brightness brightness) {
         );
   final bg = dark ? const Color(0xFF0B0F0B) : const Color(0xFFF2F6EC);
   final cardBg = dark ? const Color(0xFF171E17) : Colors.white;
-  final cardRadius = BorderRadius.circular(24);
+  final cardRadius = BorderRadius.circular(28);
   final pill = RoundedRectangleBorder(borderRadius: BorderRadius.circular(999));
   return ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
     scaffoldBackgroundColor: bg,
     visualDensity: VisualDensity.standard,
+    splashFactory: InkSparkle.splashFactory,
     pageTransitionsTheme: const PageTransitionsTheme(
       builders: {
         TargetPlatform.android: CupertinoPageTransitionsBuilder(),
@@ -587,6 +589,10 @@ class Shell extends ConsumerStatefulWidget {
 
 class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
   int _index = 0;
+  // Primary tabs + More are built once and kept alive (offstage), so
+  // switching tabs is instant instead of destroying the screen and
+  // re-running its DB queries every time — the main "freeze" feel.
+  final Set<int> _visited = {0};
   bool? _unlocked;
   DateTime? _backgroundAt;
 
@@ -655,7 +661,12 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
     // -1 is the More grid; anything else out of range would crash on
     // modules[_index], so clamp unknown destinations to the dashboard.
     final target = (i == -1 || (i >= 0 && i < modules.length)) ? i : 0;
-    if (mounted && target != _index) setState(() => _index = target);
+    if (mounted && target != _index) {
+      setState(() {
+        _index = target;
+        _visited.add(target);
+      });
+    }
   }
 
   bool _onboardingShown = false;
@@ -977,6 +988,29 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
     app.bump();
   }
 
+  Widget _body() {
+    // Non-primary modules build fresh (cheap, rarely used); primary
+    // tabs and More stay alive offstage with tickers muted.
+    if (_index != -1 && !_primary.contains(_index)) {
+      return modules[_index].builder(_go);
+    }
+    final keep = <int>[-1, ..._primary];
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final i in keep)
+          if (_visited.contains(i))
+            Offstage(
+              offstage: _index != i,
+              child: TickerMode(
+                enabled: _index == i,
+                child: i == -1 ? _MoreGrid(goTo: _go) : modules[i].builder(_go),
+              ),
+            ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
@@ -1133,7 +1167,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
           ],
         ),
       ),
-      body: _index == -1 ? _MoreGrid(goTo: _go) : modules[_index].builder(_go),
+      body: _body(),
       floatingActionButton: FloatingActionButton(
         tooltip: app.l.t('quickAdd'),
         onPressed: () => _quickAdd(context, app),
@@ -1149,7 +1183,8 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              color: Theme.of(context).colorScheme.surfaceContainerLow
+                  .withValues(alpha: 0.72),
               borderRadius: BorderRadius.circular(32),
               border: Border.all(
                 color: Theme.of(context).colorScheme.outlineVariant
@@ -1166,28 +1201,37 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(32),
-              child: NavigationBar(
-                selectedIndex: bottomIndex,
-                onDestinationSelected: (i) {
-                  if (i < _primary.length) {
-                    _go(_primary[i]);
-                  } else {
-                    setState(() => _index = -1);
-                  }
-                },
-                destinations: [
-                  for (final i in _primary)
+              child: BackdropFilter(
+                // Glassmorphism nav like premium iOS apps. One small
+                // blurred strip only — cheap, and content scrolls
+                // underneath it.
+                filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                child: NavigationBar(
+                  selectedIndex: bottomIndex,
+                  onDestinationSelected: (i) {
+                    if (i < _primary.length) {
+                      _go(_primary[i]);
+                    } else {
+                      setState(() {
+                        _index = -1;
+                        _visited.add(-1);
+                      });
+                    }
+                  },
+                  destinations: [
+                    for (final i in _primary)
+                      NavigationDestination(
+                        icon: Icon(modules[i].icon),
+                        selectedIcon: Icon(modules[i].icon),
+                        label: app.l.t(modules[i].key),
+                      ),
                     NavigationDestination(
-                      icon: Icon(modules[i].icon),
-                      selectedIcon: Icon(modules[i].icon),
-                      label: app.l.t(modules[i].key),
+                      icon: const Icon(Icons.grid_view),
+                      selectedIcon: const Icon(Icons.grid_view),
+                      label: app.l.t('more'),
                     ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.grid_view),
-                    selectedIcon: const Icon(Icons.grid_view),
-                    label: app.l.t('more'),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -1252,6 +1296,10 @@ class _MoreGrid extends ConsumerWidget {
 
     // Lazy builder: header + feed + modules; only visible rows build.
     return ListView.builder(
+      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
       itemCount: order.length + 2,
       itemBuilder: (context, index) {

@@ -101,6 +101,8 @@ class StickerImage extends StatelessWidget {
         width: size,
         height: size,
         fit: BoxFit.contain,
+        cacheWidth: (size * 2).round(),
+        cacheHeight: (size * 2).round(),
         errorBuilder: (_, _, _) => const Icon(Icons.image),
       );
     }
@@ -109,6 +111,8 @@ class StickerImage extends StatelessWidget {
       width: size,
       height: size,
       fit: BoxFit.contain,
+      cacheWidth: (size * 2).round(),
+      cacheHeight: (size * 2).round(),
       errorBuilder: (_, _, _) => const Icon(Icons.emoji_emotions),
     );
   }

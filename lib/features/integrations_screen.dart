@@ -711,9 +711,8 @@ class _WeatherCardState extends ConsumerState<WeatherCard> {
   Future<void> _load() async {
     final generation = ++_generation;
     final app = ref.read(appStateProvider);
-    final city = (app.settings['weather_city'] ?? 'Tokyo').trim().isEmpty
-        ? 'Tokyo'
-        : app.settings['weather_city']!.trim();
+    final rawCity = (app.settings['weather_city'] ?? '').trim();
+    final city = rawCity.isEmpty ? 'Tokyo' : rawCity;
     if (mounted && _weather != null) {
       setState(() => _loading = true);
     }

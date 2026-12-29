@@ -111,7 +111,8 @@ class _WorldClockCardState extends ConsumerState<WorldClockCard> {
       _tzReady = true;
     }
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
+      // Kept-alive offstage tabs must not rebuild every second.
+      if (mounted && TickerMode.valuesOf(context).enabled) setState(() {});
     });
   }
 

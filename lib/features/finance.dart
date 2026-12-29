@@ -832,6 +832,10 @@ class _OverviewState extends ConsumerState<_Overview> {
         );
         final recent = rows.take(6).toList();
         return ListView(
+          scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           children: [
             // ---- Greeting header ----
@@ -1650,6 +1654,10 @@ class _StatisticsState extends ConsumerState<_Statistics> {
         }
 
         return ListView(
+          scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           children: [
             Text(
@@ -2693,6 +2701,10 @@ class _EstState extends ConsumerState<_SalaryEstimator> {
       ),
     );
     return ListView(
+      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
       padding: EdgeInsets.fromLTRB(
         16,
         16,
@@ -2901,6 +2913,10 @@ class _BudgetsState extends ConsumerState<_Budgets> {
         final totalRemaining = totalLimit - totalUsed;
         final totalRatio = totalLimit <= 0 ? 0.0 : totalUsed / totalLimit;
         return ListView(
+          scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           children: [
             Text(
@@ -3340,6 +3356,10 @@ class _ReportState extends ConsumerState<_Report> {
           ),
         );
         return ListView(
+          scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           children: [
             _FinCard(

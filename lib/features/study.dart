@@ -431,26 +431,62 @@ class _FlashState extends ConsumerState<_Flashcards> {
         Text(
           '${app.l.tr('කාඩ්පත', 'Card', 'カード')} ${(_index % vocabData.length) + 1} / ${vocabData.length} · ${v.level}',
         ),
-        Card(
-          child: InkWell(
-            onTap: () => setState(() => _show = !_show),
-            child: Padding(
-              padding: const EdgeInsets.all(32),
-              child: Column(
-                children: [
-                  Text(v.word, style: const TextStyle(fontSize: 44)),
-                  if (_show) ...[
-                    Text('${v.reading} · ${v.romaji}'),
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(28),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF16301A), Color(0xFF2F6B26), Color(0xFF7FB069)],
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF2F6B26).withValues(alpha: 0.35),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(28),
+              onTap: () => setState(() => _show = !_show),
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  children: [
                     Text(
-                      '${v.si} · ${v.en}',
-                      style: const TextStyle(fontSize: 18),
+                      v.word,
+                      style: const TextStyle(
+                        fontSize: 44,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                    Text(v.example),
-                  ] else
-                    Text(
-                      app.l.tr('පෙන්වීමට ඔබන්න', 'Tap to reveal', 'タップして表示'),
-                    ),
-                ],
+                    if (_show) ...[
+                      Text(
+                        '${v.reading} · ${v.romaji}',
+                        style: const TextStyle(color: Color(0xFFD9F7C6)),
+                      ),
+                      Text(
+                        '${v.si} · ${v.en}',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Text(
+                        v.example,
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                    ] else
+                      Text(
+                        app.l.tr('පෙන්වීමට ඔබන්න', 'Tap to reveal', 'タップして表示'),
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),

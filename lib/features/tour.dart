@@ -22,6 +22,7 @@ class _MiraState extends ConsumerState<MiraMascot>
     vsync: this,
     duration: const Duration(milliseconds: 2400),
   );
+  bool _played = false;
 
   @override
   void dispose() {
@@ -29,34 +30,57 @@ class _MiraState extends ConsumerState<MiraMascot>
     super.dispose();
   }
 
+  void _playOnce() {
+    if (_played || _controller.isAnimating) return;
+    _played = true;
+    // Three gentle cycles, then rest. An endless 60fps repaint (in the
+    // drawer, AI header and feed) made the whole app feel frozen on a
+    // low-end phone and prevented the UI from ever settling.
+    _controller.repeat(count: 3).whenCompleteOrCancel(() {
+      if (mounted) _controller.value = 0.25;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final app = ref.watch(appStateProvider);
-    if (app.settings['mascot_style'] == 'off') {
+    // Only the two settings Mira needs — watching the whole AppState
+    // rebuilt every mascot on every data change anywhere in the app.
+    final mascotOff = ref.watch(
+      appStateProvider.select((a) => a.settings['mascot_style'] == 'off'),
+    );
+    final reduceSetting = ref.watch(
+      appStateProvider.select((a) => a.settings['reduce_motion'] == 'true'),
+    );
+    if (mascotOff) {
       return Icon(Icons.auto_awesome, size: widget.size * 0.5);
     }
     final reduceMotion =
-        MediaQuery.disableAnimationsOf(context) ||
-        app.settings['reduce_motion'] == 'true';
-    if (reduceMotion) {
+        MediaQuery.disableAnimationsOf(context) || reduceSetting;
+    // Small avatars stay perfectly still; only the big tour Mira moves,
+    // and only while its ticker is enabled (visible route).
+    final animate =
+        !reduceMotion &&
+        widget.size >= 100 &&
+        TickerMode.valuesOf(context).enabled;
+    if (animate) {
+      _playOnce();
+    } else if (_controller.isAnimating) {
       _controller.stop();
-    } else if (!_controller.isAnimating) {
-      _controller.repeat();
     }
     final primary = Theme.of(context).colorScheme.primary;
     return RepaintBoundary(
       child: SizedBox(
         width: widget.size,
         height: widget.size,
-        child: AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) {
-            final t = reduceMotion ? 0.25 : _controller.value;
-            return CustomPaint(
-              painter: _MiraPainter(t: t, primary: primary),
-              size: Size.square(widget.size),
-            );
-          },
+        child: CustomPaint(
+          // Painter listens to the controller directly: repaints stay
+          // inside this boundary, no widget rebuilds per frame.
+          painter: _MiraPainter(
+            animation: _controller,
+            still: !animate,
+            primary: primary,
+          ),
+          size: Size.square(widget.size),
         ),
       ),
     );
@@ -64,9 +88,15 @@ class _MiraState extends ConsumerState<MiraMascot>
 }
 
 class _MiraPainter extends CustomPainter {
-  _MiraPainter({required this.t, required this.primary});
-  final double t; // 0..1 loop
+  _MiraPainter({
+    required this.animation,
+    required this.still,
+    required this.primary,
+  }) : super(repaint: animation);
+  final Animation<double> animation;
+  final bool still;
   final Color primary;
+  double get t => still ? 0.25 : animation.value; // 0..1 loop
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -224,7 +254,8 @@ class _MiraPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_MiraPainter old) => old.t != t || old.primary != primary;
+  bool shouldRepaint(_MiraPainter old) =>
+      old.still != still || old.primary != primary;
 }
 
 /// Typewriter speech-bubble text (instant when reduce-motion).
