@@ -290,6 +290,13 @@ class AppDb {
     await audit('delete', '$table#$id');
   }
 
+  /// Deletes every row in [table] (e.g. clear AI chat history).
+  Future<void> clearTable(String table) async {
+    _check(table);
+    await db.delete(table);
+    await audit('clear', table);
+  }
+
   void _check(String table) {
     if (!allTables.contains(table)) throw ArgumentError('Unknown table $table');
   }

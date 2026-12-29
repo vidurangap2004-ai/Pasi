@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../core/ai_chain.dart';
+import '../core/chat_actions.dart';
 import '../core/app_state.dart';
 import '../core/l10n.dart';
 import '../core/integrations.dart';
@@ -24,20 +25,72 @@ import 'integrations_screen.dart' show IntegrationsScreen;
 import 'generic_module.dart' show confirmDialog;
 import 'study_data.dart';
 
-/// Assistant: personal-data questions are answered on-device only.
-/// General questions use the AI fallback chain (user's Gemini/Groq/
-/// OpenRouter key -> Pollinations keyless -> LLM7 keyless -> on-device),
-/// auto-switching when a provider's free limit ends. Proposed actions go
-/// through a confirmation gate (tool-gateway pattern).
+/// Assistant (v0.6, chat-first): Sinhala-first AI chat with provider
+/// fallback chain (Gemini free key -> Groq/OpenRouter free ->
+/// Pollinations -> LLM7 -> on-device), conversation memory, and
+/// on-device chat actions: "වියදම 500 කෑම දාන්න" shows a confirmation
+/// card in chat; nothing saves until the user confirms. Personal-data
+/// questions are answered on-device only.
 class AiScreen extends ConsumerStatefulWidget {
   const AiScreen({super.key});
   @override
   ConsumerState<AiScreen> createState() => _AiState();
 }
 
+class _Msg {
+  _Msg(this.role, this.text, {this.provider, this.action});
+  final String role; // user | assistant
+  String text;
+  final String? provider;
+  final ChatAction? action;
+  String actionState = 'pending'; // pending | done | cancelled
+}
+
 class _AiState extends ConsumerState<AiScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
+  bool _typing = false;
+  String _lastProvider = 'දුරකථනය තුළ On-device';
+  final List<_Msg> _chat = [];
+
+  static const _greeting =
+      'ආයුබෝවන්! මම Mira 🌸 සිංහලෙන්ම අසන්න පුළුවන්.\n'
+      '• "මේ මාසේ වියදම කීයද?"  • "අද tasks මොනවද?"\n'
+      '• "වියදම 500 කෑම දාන්න"  • "හෙට 9ට plan එකක් දාන්න"\n'
+      '• "shift එක දාන්න හෙට 9-5"  • "ජපන් වචනයක් කියන්න"';
+
+  @override
+  void initState() {
+    super.initState();
+    _chat.add(_Msg('assistant', _greeting));
+    _loadHistory();
+  }
+
+  Future<void> _loadHistory() async {
+    try {
+      final app = ref.read(appStateProvider);
+      final rows = await app.db?.list(
+        'ai_conversations',
+        orderBy: 'id DESC',
+        limit: 30,
+      );
+      if (rows == null || rows.isEmpty || !mounted) return;
+      final msgs = rows.reversed
+          .map((r) => _Msg('${r['role'] ?? 'assistant'}', '${r['message'] ?? ''}'))
+          .where((m) => m.text.trim().isNotEmpty)
+          .toList();
+      if (msgs.isEmpty) return;
+      setState(() {
+        _chat
+          ..clear()
+          ..addAll(msgs);
+      });
+      _scrollToBottom();
+    } catch (_) {
+      // History is a nicety; never break chat for it.
+    }
+  }
+
   @override
   void dispose() {
     _input.dispose();
@@ -57,76 +110,210 @@ class _AiState extends ConsumerState<AiScreen> {
     });
   }
 
-  String _lastProvider = 'දුරකථනය තුළ On-device';
-  bool _typing = false;
-  final List<(String, String)> _chat = [
-    (
-      'assistant',
-      'ආයුබෝවන්! මම ඔබේ උපාංගයේම ක්‍රියාත්මක වන සහායකයා. '
-          'අසන්න: "මුදල්", "කාර්යයන්", "ලේඛන", "ජපන් වචනයක්", හෝ "කාර්යයක් එකතු කරන්න: ..." '
-          '(Ask about finance, tasks, documents, Japanese words, or propose a task.)',
-    ),
-  ];
+  /// Last turns sent as context to providers (general chat only;
+  /// personal-data answers never enter the provider chain).
+  List<(String, String)> _history() {
+    final turns = _chat
+        .where((m) => m.action == null && m.text != _greeting)
+        .map(
+          (m) => (
+            m.role == 'user' ? 'user' : 'assistant',
+            m.text.length > 600 ? m.text.substring(0, 600) : m.text,
+          ),
+        )
+        .toList();
+    return turns.length <= 10 ? turns : turns.sublist(turns.length - 10);
+  }
 
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       body: Column(
         children: [
           ListTile(
-            leading: const MiraMascot(size: 48),
+            leading: const MiraMascot(size: 44),
             title: Text('Mira — ${app.l.t('ai')}'),
             subtitle: Text(
-              app.l.tr(
-                'එක AI එකක් නැවතුණොත් ඊළඟ එක වැඩ කරයි',
-                'If one AI stops, the next takes over',
-                '1つのAIが止まれば次が引き継ぎます',
-              ),
+              'AI: $_lastProvider',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.psychology_outlined),
+                  tooltip: app.l.tr('Chat මතකය', 'Chat memory', 'チャットの記憶'),
+                  onPressed: () => _showMemory(app),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_sweep_outlined),
+              tooltip: app.l.tr('Chat එක මකන්න', 'Clear chat', 'チャットを消去'),
+                  onPressed: _typing ? null : () => _clearChat(app),
+                ),
+              ],
             ),
           ),
-          if (_typing)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: Row(
-                children: [
-                  const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      app.l.tr('Mira හිතනවා…', 'Mira is typing…', 'ミラが考えています…'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
           Expanded(
             child: ListView.builder(
               controller: _scroll,
-              padding: const EdgeInsets.all(12),
-              itemCount: _chat.length,
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+              itemCount: _chat.length + (_typing ? 1 : 0),
               itemBuilder: (context, i) {
+                if (_typing && i == _chat.length) {
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              app.l.tr(
+                                'Mira හිතනවා…',
+                                'Mira is typing…',
+                                'ミラが考えています…',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }
                 final m = _chat[i];
-                final user = m.$1 == 'user';
+                final user = m.role == 'user';
                 return Align(
                   alignment: user
                       ? Alignment.centerRight
                       : Alignment.centerLeft,
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxWidth: MediaQuery.sizeOf(context).width * 0.82,
+                      maxWidth: MediaQuery.sizeOf(context).width * 0.85,
                     ),
                     child: Card(
-                      color: user
-                          ? Theme.of(context).colorScheme.primaryContainer
-                          : null,
+                      color: user ? cs.primaryContainer : null,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.only(
+                          topLeft: const Radius.circular(18),
+                          topRight: const Radius.circular(18),
+                          bottomLeft: Radius.circular(user ? 18 : 4),
+                          bottomRight: Radius.circular(user ? 4 : 18),
+                        ),
+                      ),
                       child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(m.$2),
+                        padding: const EdgeInsets.fromLTRB(12, 10, 8, 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SelectableText(m.text),
+                            if (m.action != null) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: cs.surfaceContainerHighest,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  m.action!.summarySi(app.currency),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              if (m.actionState == 'pending')
+                                Wrap(
+                                  spacing: 8,
+                                  children: [
+                                    FilledButton.icon(
+                                      icon: const Icon(Icons.check, size: 18),
+                                      label: Text(
+                                        app.l.tr('හරි, දාන්න', 'Save', '保存'),
+                                      ),
+                                      onPressed: () => _confirmAction(app, m),
+                                    ),
+                                    OutlinedButton(
+                                      onPressed: () {
+                                        setState(
+                                          () => m.actionState = 'cancelled',
+                                        );
+                                        _append(
+                                          app,
+                                          _Msg(
+                                            'assistant',
+                                            'හරි, දැම්මේ නැහැ. (Cancelled.)',
+                                          ),
+                                        );
+                                      },
+                                      child: Text(app.l.t('cancel')),
+                                    ),
+                                  ],
+                                )
+                              else
+                                Text(
+                                  m.actionState == 'done'
+                                      ? 'Saved ✓'
+                                      : app.l.tr(
+                                          'අවලංගු කළා',
+                                          'Cancelled',
+                                          'キャンセル済み',
+                                        ),
+                                  style: TextStyle(color: cs.primary),
+                                ),
+                            ],
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (m.provider != null && !user)
+                                  Flexible(
+                                    child: Text(
+                                      m.provider!,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                IconButton(
+                                  icon: const Icon(Icons.copy, size: 16),
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Copy',
+                                  onPressed: () async {
+                                    await Clipboard.setData(
+                                      ClipboardData(text: m.text),
+                                    );
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(
+                                        context,
+                                      ).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Copied ✓'),
+                                          duration: Duration(seconds: 1),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -138,41 +325,45 @@ class _AiState extends ConsumerState<AiScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: Chip(
-                avatar: const Icon(Icons.smart_toy, size: 16),
-                label: Text(
-                  'AI: $_lastProvider',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                visualDensity: VisualDensity.compact,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.open_in_new, size: 16),
+                label: const Text('Muse ගෙන් අහන්න'),
+                onPressed: () => _askMuse(app),
               ),
             ),
           ),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final s
-                  in app.l.lang == 'si'
-                      ? [
-                          'මේ මාසේ වියදම කීයද?',
-                          'අද tasks මොනවද?',
-                          'ජපන් වචනයක් කියන්න',
-                          'ලේඛන කල් ඉකුත් වෙන්නේ කවදාද?',
-                          'අද දවස කොහොමද?',
-                        ]
-                      : app.l.lang == 'ja'
-                      ? ['今月の支出は？', '今日のタスクは？', '日本語の単語を教えて', '書類の期限は？']
-                      : [
-                          'How much did I spend this month?',
-                          'What are my tasks today?',
-                          'Teach me a Japanese word',
-                          'When do my documents expire?',
-                        ])
-                ActionChip(
-                  label: Text(s),
-                  onPressed: _typing ? null : () => _send(app, s),
-                ),
-            ],
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                for (final s
+                    in app.l.lang == 'ja'
+                        ? ['今月の支出は？', '今日のタスクは？', '日本語の単語を教えて']
+                        : app.l.lang == 'en'
+                        ? [
+                            'How much did I spend this month?',
+                            'What are my tasks today?',
+                            'Add expense 500 food',
+                            'Next shift?',
+                          ]
+                        : [
+                            'මේ මාසේ වියදම කීයද?',
+                            'අද tasks මොනවද?',
+                            'වියදම 500 කෑම දාන්න',
+                            'හෙට 9ට plan එකක් දාන්න',
+                            'ඊළඟ shift එක කවදාද?',
+                            'ජපන් වචනයක් කියන්න',
+                          ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ActionChip(
+                      label: Text(s),
+                      onPressed: _typing ? null : () => _send(app, s),
+                    ),
+                  ),
+              ],
+            ),
           ),
           Padding(
             padding: const EdgeInsets.all(12),
@@ -181,13 +372,22 @@ class _AiState extends ConsumerState<AiScreen> {
                 Expanded(
                   child: TextField(
                     controller: _input,
+                    minLines: 1,
+                    maxLines: 4,
+                    textInputAction: TextInputAction.send,
                     decoration: InputDecoration(
                       hintText: app.l.tr(
-                        'සිංහලෙන් අසන්න… උදා: මේ මාසේ වියදම කීයද?',
+                        'සිංහලෙන් අසන්න… උදා: වියදම 500 කෑම දාන්න',
                         'Ask anything…',
                         '質問してください…',
                       ),
-                      border: const OutlineInputBorder(),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
                     ),
                     onSubmitted: (v) => _send(app, v),
                   ),
@@ -195,36 +395,9 @@ class _AiState extends ConsumerState<AiScreen> {
                 IconButton(
                   icon: const Icon(Icons.mic),
                   tooltip: 'කතා කරන්න Speak',
-                  onPressed: () async {
-                    final speech = SpeechToText();
-                    final available = await speech.initialize();
-                    if (!available) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Speech recognition නැත/අවසර නැත.'),
-                          ),
-                        );
-                      }
-                      return;
-                    }
-                    await speech.listen(
-                      listenOptions: SpeechListenOptions(
-                        localeId: app.l.lang == 'si'
-                            ? 'si_LK'
-                            : app.l.lang == 'ja'
-                            ? 'ja_JP'
-                            : 'en_US',
-                      ),
-                      onResult: (r) {
-                        if (!mounted) return;
-                        _input.text = r.recognizedWords;
-                        if (r.finalResult) _send(app, r.recognizedWords);
-                      },
-                    );
-                  },
+                  onPressed: () => _voice(app),
                 ),
-                IconButton(
+                IconButton.filled(
                   icon: const Icon(Icons.send),
                   onPressed: _typing ? null : () => _send(app, _input.text),
                 ),
@@ -236,154 +409,292 @@ class _AiState extends ConsumerState<AiScreen> {
     );
   }
 
+  /// Copies the question and opens the share sheet so the user can
+  /// paste it into the Muse app. No unofficial Muse routing.
+  Future<void> _askMuse(AppState app) async {
+    var q = _input.text.trim();
+    if (q.isEmpty) {
+      final lastUser = _chat.where((m) => m.role == 'user').toList();
+      q = lastUser.isEmpty ? '' : lastUser.last.text;
+    }
+    if (q.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('මුලින් ප්‍රශ්නය ලියන්න, ඊට පස්සේ Muse ගෙන් අහන්න ඔබන්න.'),
+          ),
+        );
+      }
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: q));
+    await SharePlus.instance.share(ShareParams(text: q));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('ප්‍රශ්නය copy කළා ✓ Muse app එකේ paste කරලා අහන්න.'),
+        ),
+      );
+    }
+  }
+
+  /// In-app chat memory: user can view and clear what Mira remembers
+  /// (stored only on this phone, in ai_conversations).
+  Future<void> _showMemory(AppState app) async {
+    final recent = _chat
+        .where((m) => m.text != _greeting)
+        .toList()
+        .reversed
+        .take(10)
+        .toList()
+        .reversed;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Chat මතකය / Chat memory'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: recent.isEmpty
+              ? const Text('තවම මතකයක් නැහැ. Chat කළාම මෙතන පෙන්නනවා.')
+              : ListView(
+                  shrinkWrap: true,
+                  children: [
+                    const Text(
+                      'මේවා තියෙන්නේ ඔබේ phone එක ඇතුළේ විතරයි.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    const SizedBox(height: 8),
+                    for (final m in recent)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          '${m.role == 'user' ? 'ඔබ' : 'Mira'}: ${m.text}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _clearChat(app);
+            },
+            child: const Text('මතකය මකන්න'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('හරි'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _voice(AppState app) async {
+    final speech = SpeechToText();
+    final available = await speech.initialize();
+    if (!available) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Speech recognition නැත/අවසර නැත.')),
+        );
+      }
+      return;
+    }
+    await speech.listen(
+      listenOptions: SpeechListenOptions(
+        localeId: app.l.lang == 'si'
+            ? 'si_LK'
+            : app.l.lang == 'ja'
+            ? 'ja_JP'
+            : 'en_US',
+      ),
+      onResult: (r) {
+        if (!mounted) return;
+        _input.text = r.recognizedWords;
+        if (r.finalResult) _send(app, r.recognizedWords);
+      },
+    );
+  }
+
+  Future<void> _clearChat(AppState app) async {
+    final ok = await confirmDialog(
+      context,
+      app.l.tr('Chat එක මකන්නද?', 'Clear chat?', 'チャットを消去しますか？'),
+      app.l.tr(
+        'සියලුම chat පණිවිඩ මැකේ.',
+        'All chat messages will be deleted.',
+        'すべてのメッセージが削除されます。',
+      ),
+    );
+    if (!ok) return;
+    try {
+      await app.db?.clearTable('ai_conversations');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('මකන්න බැරි වුණා: $e')));
+      }
+      return;
+    }
+    if (mounted) {
+      setState(() {
+        _chat
+          ..clear()
+          ..add(_Msg('assistant', _greeting));
+      });
+    }
+  }
+
+  void _append(AppState app, _Msg m) {
+    if (!mounted) return;
+    setState(() => _chat.add(m));
+    _scrollToBottom();
+    app.db
+        ?.insert('ai_conversations', {'role': m.role, 'message': m.text})
+        .catchError((_) => 0);
+  }
+
+  Future<void> _confirmAction(AppState app, _Msg m) async {
+    final action = m.action!;
+    try {
+      final db = app.db;
+      if (db == null) throw StateError('Database is not open');
+      final text = await saveChatAction(
+        action,
+        insert: db.insert,
+        currency: app.currency,
+      );
+      await db.audit('ai_chat_action', action.summarySi(app.currency));
+      app.bump(); // lists refresh immediately (Data Engine)
+      if (mounted) setState(() => m.actionState = 'done');
+      _append(app, _Msg('assistant', '$text\nතව මොනවා හරි දාන්නද? 🌸'));
+    } catch (e) {
+      // Visible error, never silent (MyLife Core).
+      _append(
+        app,
+        _Msg('assistant', 'සමාවෙන්න, save කරන්න බැරි වුණා: $e\nනැවත උත්සාහ කරන්න.'),
+      );
+    }
+  }
+
   Future<void> _send(AppState app, String text) async {
     final q = text.trim();
     if (q.isEmpty || _typing || !mounted) return;
     _input.clear();
-    setState(() {
-      _chat.add(('user', q));
-      _typing = true;
-    });
+    _append(app, _Msg('user', q));
+
+    // 1) Chat action command -> confirmation card (on-device parsing).
+    final action = parseChatCommand(q, DateTime.now());
+    if (action != null) {
+      _append(
+        app,
+        _Msg(
+          'assistant',
+          'මේක දාන්නද? බලලා තහවුරු කරන්න 👇',
+          provider: 'දුරකථනය තුළ On-device',
+          action: action,
+        ),
+      );
+      return;
+    }
+
+    final clarify = chatClarification(q);
+    if (clarify != null) {
+      _append(
+        app,
+        _Msg('assistant', clarify, provider: 'දුරකථනය තුළ On-device'),
+      );
+      return;
+    }
+    setState(() => _typing = true);
     _scrollToBottom();
-    String answer;
+    (String, String) result;
     try {
-      // Overall cap: typing indicator can never hang beyond ~30s.
-      answer = await () async {
-        try {
-          await app.db?.insert('ai_conversations', {
-            'role': 'user',
-            'message': q,
-          });
-        } catch (_) {}
-        return _answer(app, q);
-      }().timeout(const Duration(seconds: 29));
+      result = await _answer(app, q).timeout(const Duration(seconds: 29));
     } catch (_) {
-      answer = await _onDeviceFallback(app, q);
+      result = (await _onDeviceFallback(app, q), 'දුරකථනය තුළ On-device');
     }
-    try {
-      await app.db?.insert('ai_conversations', {
-        'role': 'assistant',
-        'message': answer,
-      });
-    } catch (_) {}
-    if (mounted) {
-      setState(() {
-        _typing = false;
-        _chat.add(('assistant', answer));
-      });
-      _scrollToBottom();
-    }
+    if (!mounted) return;
+    setState(() {
+      _typing = false;
+      _lastProvider = result.$2;
+    });
+    _append(app, _Msg('assistant', result.$1, provider: result.$2));
   }
 
-  Future<String> _answer(AppState app, String q) async {
+  /// Returns (answer, providerLabel).
+  Future<(String, String)> _answer(AppState app, String q) async {
     final db = app.db;
-    if (db == null) return _onDeviceFallback(app, q);
+    if (db == null) {
+      return (await _onDeviceFallback(app, q), 'දුරකථනය තුළ On-device');
+    }
     final lower = q.toLowerCase();
     final now = DateTime.now();
+    bool has(List<String> ws) =>
+        ws.any((w) => q.contains(w) || lower.contains(w));
 
-    // Proposed action via tool gateway: explicit confirmation required.
-    final taskMatch = RegExp(
-      r'(?:add task|කාර්යයක් එකතු කරන්න)[:：]?\s*(.+)',
-      caseSensitive: false,
-    ).firstMatch(q);
-    if (taskMatch != null) {
-      final title = taskMatch.group(1)!.trim();
-      if (!mounted) return 'Cancelled.';
-      final ok = await confirmDialog(
-        context,
-        'Create task? / කාර්යය සාදන්නද?',
-        '"$title" — due tomorrow. Confirm to save.',
+    // Personal-data questions: on-device only, never sent out.
+    if (has(['shift', 'ෂිෆ්ට්', 'වැඩ මුරය']) &&
+        has(['ඊළඟ', 'next', 'කවදාද', 'කීයටද', 'when'])) {
+      final shifts = await db.list('work_shifts', orderBy: 'start_at ASC');
+      final upcoming = shifts.where((s) {
+        final st = DateTime.tryParse('${s['start_at'] ?? ''}');
+        return st != null && st.isAfter(now);
+      }).toList();
+      if (upcoming.isEmpty) {
+        return (
+          'ඊළඟ වැඩ මුරයක් දාලා නැහැ. "shift එක දාන්න හෙට 9-5" කියලා '
+              'මටම කියන්න, මම දාන්නම්. 🌸',
+          'දුරකථනය තුළ On-device',
+        );
+      }
+      final s = upcoming.first;
+      final st = DateTime.parse('${s['start_at']}');
+      final en = DateTime.tryParse('${s['end_at'] ?? ''}');
+      return (
+        'ඊළඟ වැඩ මුරය: ${s['employer']} — ${fmtDate(st)} '
+            '${st.hour.toString().padLeft(2, '0')}:${st.minute.toString().padLeft(2, '0')}'
+            '${en == null ? '' : ' සිට ${en.hour.toString().padLeft(2, '0')}:${en.minute.toString().padLeft(2, '0')} දක්වා'}.',
+        'දුරකථනය තුළ On-device',
       );
-      if (!ok) return 'හරි, කාර්යය සාදන ලද්දේ නැත. (Not created.)';
-      await db.insert('tasks', {
-        'kind': 'task',
-        'title': title,
-        'category': 'AI',
-        'priority': 'medium',
-        'status': 'pending',
-        'due_at': fmtDate(now.add(const Duration(days: 1))),
-        'recurrence': 'none',
-        'reminder_offsets': '[]',
-      });
-      await db.audit('ai_create_task', title);
-      app.bump();
-      return 'කාර්යය සාදන ලදී: "$title" (හෙට). Task created.';
     }
-
-    if (lower.contains('මුදල්') ||
-        lower.contains('finance') ||
-        lower.contains('money') ||
-        lower.contains('වියදම්')) {
+    if (has(['ශේෂය', 'balance', 'ඉතිරි කීයද'])) {
       final tx = await db.list('transactions');
       final m = summarizeFinance(tx, from: monthStart(now), to: monthEnd(now));
-      final cats = expenseByCategory(tx);
-      final top = cats.entries.isEmpty
-          ? '—'
-          : (cats.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
-                .first;
-      return 'මෙම මාසය (${fmtDate(monthStart(now))} සිට): ආදායම ${formatMoney(m.income, app.currency)}, '
-          'වියදම ${formatMoney(m.expense, app.currency)}, ශේෂය ${formatMoney(m.balance, app.currency)}. '
-          'වැඩිම වියදම් වර්ගය: ${top is MapEntry ? '${top.key} (${formatMoney(top.value, app.currency)})' : top}';
+      final all = summarizeFinance(tx);
+      return (
+        'මේ මාසේ ශේෂය: ${formatMoney(m.balance, app.currency)} '
+            '(ආදායම ${formatMoney(m.income, app.currency)}, '
+            'වියදම ${formatMoney(m.expense, app.currency)}).\n'
+            'ඔක්කොම කාලයේ ශේෂය: ${formatMoney(all.balance, app.currency)}.',
+        'දුරකථනය තුළ On-device',
+      );
     }
-    if (lower.contains('කාර්ය') || lower.contains('task')) {
-      final tasks = await db.list('tasks');
-      final pending = tasks.where((t) => t['status'] != 'done').toList();
-      final today = pending.where((t) {
-        final d = DateTime.tryParse('${t['due_at'] ?? ''}');
-        return d != null && isSameDay(d, now);
-      }).toList();
-      return 'ඉතිරි කාර්යයන් ${pending.length} ක්, අද ${today.length} ක්: '
-          '${today.map((t) => t['title']).join(', ')}';
+    if (detectSiIntent(q) != SiIntent.unknown ||
+        has(['මුදල්', 'finance', 'money', 'වියදම්', 'කාර්ය', 'task'])) {
+      return (await _onDeviceFallback(app, q), 'දුරකථනය තුළ On-device');
     }
-    if (lower.contains('ලේඛන') ||
-        lower.contains('document') ||
-        lower.contains('expir')) {
-      final docs = await db.list('documents', orderBy: 'expiry_date ASC');
-      final soon = docs.where((d) {
-        final e = DateTime.tryParse('${d['expiry_date'] ?? ''}');
-        return e != null && daysUntil(e, now) <= 90;
-      }).toList();
-      if (soon.isEmpty) return 'දින 90ක් ඇතුළත කල් ඉකුත්වන ලේඛන නැත.';
-      final lines = soon
-          .map((d) => '• ${d['title']}: ${d['expiry_date']}')
-          .join('\n');
-      return 'කල් ඉකුත්වීමට ආසන්න ලේඛන:\n$lines';
-    }
-    if (lower.contains('ජපන්') ||
-        lower.contains('japanese') ||
-        lower.contains('අධ්‍යාපන')) {
-      final progress = await db.list('study_progress');
-      final due = progress.where((p) {
-        final n = DateTime.tryParse('${p['next_review'] ?? ''}');
-        return n == null || !n.isAfter(now);
-      }).length;
-      final word = vocabData.isEmpty
-          ? null
-          : vocabData[now.day % vocabData.length];
-      return 'ඉගෙනගත් අයිතම ${progress.length} ක්, අද පුනරීක්ෂණ $due ක්.'
-          '${word == null ? '' : ' අද වචනය: ${word.word} (${word.reading}) = ${word.si}. උදා: ${word.example}'}';
-    }
-    // Japanese tutor lookup from bundled dataset.
     for (final v in vocabData) {
       if (q.contains(v.word) || lower.contains(v.romaji)) {
-        return '${v.word} (${v.reading}, ${v.romaji}) = ${v.si} / ${v.en}. '
-            'උදාහරණය: ${v.example}';
+        return (
+          '${v.word} (${v.reading}, ${v.romaji}) = ${v.si} / ${v.en}. '
+              'උදාහරණය: ${v.example}',
+          'දුරකථනය තුළ On-device',
+        );
       }
     }
-    if (lower.contains('සාරාංශ') || lower.contains('summary')) {
-      final tasks = await db.list('tasks');
-      final pending = tasks.where((t) => t['status'] != 'done').length;
-      final tx = await db.list('transactions');
-      final m = summarizeFinance(tx, from: monthStart(now), to: monthEnd(now));
-      return 'දෛනික සාරාංශය: ඉතිරි කාර්යයන් $pending ක්. මෙම මාසයේ ශේෂය '
-          '${formatMoney(m.balance, app.currency)}.';
-    }
-    // General question: AI provider hub with auto-fallback.
-    // Personal-data questions were already answered above, on-device only,
-    // unless the user explicitly enabled sending a summary context to
-    // their own key provider (default off; never to keyless services).
+
+    // General question: provider chain with conversation memory.
     final wantSi = wantsSinhalaReply(q, app.language);
     final replyLang = wantSi ? 'si' : app.language;
+    final history = _history();
+    // Drop the just-added user turn; providers get it as the question.
+    if (history.isNotEmpty && history.last.$1 == 'user') history.removeLast();
     final attempts = <AiAttempt>[];
     final manual = app.settings['ai_mode'] == 'manual';
     final manualId = app.settings['ai_manual_provider'] ?? 'gemini';
@@ -406,16 +717,19 @@ class _AiState extends ConsumerState<AiScreen> {
       final provider = AiProvider.fromId(id);
       if (manual && manualId != provider.id) continue;
       if (app.settings['ai_enabled_${provider.id}'] == 'false') continue;
-      // Legacy master toggle: own-key providers need cloud enabled OR a
-      // per-provider enable; default enabled when a key exists.
       final key = await SecureKeys.get(provider.keyStorageKey);
       if (key == null || key.isEmpty) continue;
-      final model =
+      var model =
           app.settings['ai_model_${provider.id}'] ??
           (provider.id == app.settings['ai_provider']
               ? app.settings['ai_model']
               : null) ??
           provider.defaultModel;
+      // Retired free models auto-upgrade (gemini-2.0-flash retired 2026).
+      if (model == 'gemini-2.0-flash') model = provider.defaultModel;
+      if (model == 'meta-llama/llama-3.3-70b-instruct:free') {
+        model = provider.defaultModel;
+      }
       attempts.add(
         AiAttempt(
           'own_${provider.id}',
@@ -429,6 +743,7 @@ class _AiState extends ConsumerState<AiScreen> {
               customBase: app.settings['ai_base_url'],
               localContext: contextSummary,
               replyLanguage: replyLang,
+              history: history,
             ),
             q,
             requireSinhala: wantSi,
@@ -443,7 +758,11 @@ class _AiState extends ConsumerState<AiScreen> {
           'pollinations',
           'Pollinations (නොමිලේ)',
           () => ensureSinhalaReply(
-            (msg) => FreeAiService.pollinations(msg, replyLanguage: replyLang),
+            (msg) => FreeAiService.pollinations(
+              msg,
+              replyLanguage: replyLang,
+              history: history,
+            ),
             q,
             requireSinhala: wantSi,
           ),
@@ -457,7 +776,11 @@ class _AiState extends ConsumerState<AiScreen> {
           'llm7',
           'LLM7 (නොමිලේ)',
           () => ensureSinhalaReply(
-            (msg) => FreeAiService.llm7(msg, replyLanguage: replyLang),
+            (msg) => FreeAiService.llm7(
+              msg,
+              replyLanguage: replyLang,
+              history: history,
+            ),
             q,
             requireSinhala: wantSi,
           ),
@@ -472,8 +795,7 @@ class _AiState extends ConsumerState<AiScreen> {
       };
       final chain = AiChain(
         cooldowns: cooldowns,
-        saveCooldown: (id, until) =>
-            app.setSetting('ai_cooldown_$id', '$until'),
+        saveCooldown: (id, until) => app.setSetting('ai_cooldown_$id', '$until'),
       );
       final result = await askWithFallback(
         chain,
@@ -481,15 +803,14 @@ class _AiState extends ConsumerState<AiScreen> {
         onDevice: () => _onDeviceFallback(app, q),
         requireSinhala: wantSi,
       );
-      if (mounted) setState(() => _lastProvider = result.providerLabel);
-      return result.text;
+      return (result.text, result.providerLabel);
     }
-    return _onDeviceFallback(app, q);
+    return (await _onDeviceFallback(app, q), 'දුරකථනය තුළ On-device');
   }
 
   /// Always-visible on-device answer in natural Sinhala: greeting,
   /// thanks, date/time, Japanese phrases, how-to help, dictionary,
-  /// money/tasks/documents/summary from real local data. Never silence.
+  /// money/tasks/documents/study/summary from real local data.
   Future<String> _onDeviceFallback(AppState app, String q) async {
     final now = DateTime.now();
     final intent = detectSiIntent(q);
@@ -501,8 +822,8 @@ class _AiState extends ConsumerState<AiScreen> {
       case SiIntent.greeting:
         return 'ආයුබෝවන් ${app.profileName}! 🌸 මම Mira. '
             'මගෙන් සිංහලෙන්ම අසන්න පුළුවන්: "මේ මාසේ වියදම කීයද?", '
-            '"අද tasks මොනවද?", "ජපන් වචනයක් කියන්න", '
-            'නැත්නම් ජපන් වාක්‍යයක තේරුම (උදා: ありがとう).';
+            '"අද tasks මොනවද?", "වියදම 500 කෑම දාන්න", '
+            '"හෙට 9ට plan එකක් දාන්න", "ජපන් වචනයක් කියන්න".';
       case SiIntent.dateTime:
         return sinhalaDateTimeAnswer(now);
       case SiIntent.howTo:
@@ -518,13 +839,11 @@ class _AiState extends ConsumerState<AiScreen> {
         if (vocabData.isNotEmpty) {
           final v = vocabData[now.day % vocabData.length];
           return 'අද ජපන් වචනය 🌸\n🇯🇵 ${v.word} (${v.reading}, ${v.romaji})\n'
-              'සිංහල තේරුම: ${v.si}\nඋදාහරණය: ${v.example}\n'
-              'තව වචනයක් ඕනේ නම් Study → Dictionary එකේ සිංහලෙන්ම හොයන්න පුළුවන්.';
+              'සිංහල තේරුම: ${v.si}\nඋදාහරණය: ${v.example}';
         }
       default:
         break;
     }
-    // Dictionary lookup by Sinhala/English/Japanese/romaji.
     final words = searchStarterVocab(q);
     if (words.isNotEmpty && q.trim().length <= 30) {
       final v = words.first;
@@ -535,11 +854,7 @@ class _AiState extends ConsumerState<AiScreen> {
       final db = app.db!;
       if (intent == SiIntent.money) {
         final tx = await db.list('transactions');
-        final m = summarizeFinance(
-          tx,
-          from: monthStart(now),
-          to: monthEnd(now),
-        );
+        final m = summarizeFinance(tx, from: monthStart(now), to: monthEnd(now));
         final cats = expenseByCategory(tx);
         final top = cats.entries.isEmpty
             ? null
@@ -552,21 +867,25 @@ class _AiState extends ConsumerState<AiScreen> {
             'ඉතිරි ශේෂය: ${formatMoney(m.balance, app.currency)}'
             '${top == null ? '' : '\nවැඩිපුරම වියදම් වුණේ ${top.key} වලට (${formatMoney(top.value, app.currency)}).'}';
       }
-      if (intent == SiIntent.tasks) {
+      if (intent == SiIntent.tasks || intent == SiIntent.summary) {
         final tasks = await db.list('tasks');
         final pending = tasks.where((t) => t['status'] != 'done').toList();
         final today = pending.where((t) {
           final d = DateTime.tryParse('${t['due_at'] ?? ''}');
           return d != null && isSameDay(d, now);
         }).toList();
+        final tx = await db.list('transactions');
+        final m = summarizeFinance(tx, from: monthStart(now), to: monthEnd(now));
         if (pending.isEmpty) {
-          return 'අද කරන්න ඉතිරි වැඩ නැහැ, ඔක්කොම ඉවරයි! 🎉';
+          return 'අද කරන්න ඉතිරි වැඩ නැහැ, ඔක්කොම ඉවරයි! 🎉\n'
+              'මේ මාසේ ශේෂය ${formatMoney(m.balance, app.currency)}.';
         }
         final lines = (today.isEmpty ? pending.take(5) : today)
             .map((t) => '• ${t['title']}')
             .join('\n');
         return 'අද ඔබේ වැඩ ${today.length} ක් තියෙනවා, '
-            'ඔක්කොම ඉතිරි වැඩ ${pending.length} ක්.\n$lines';
+            'ඔක්කොම ඉතිරි වැඩ ${pending.length} ක්.\n$lines\n'
+            'මේ මාසේ ශේෂය ${formatMoney(m.balance, app.currency)}.';
       }
       if (intent == SiIntent.documents) {
         final docs = await db.list('documents', orderBy: 'expiry_date ASC');
@@ -580,8 +899,7 @@ class _AiState extends ConsumerState<AiScreen> {
         final lines = soon
             .map((d) => '• ${d['title']}: ${d['expiry_date']}')
             .join('\n');
-        return 'කල් ඉකුත් වෙන්න ළං ලේඛන ටික:\n$lines\n'
-            'අලුත් කරන්න දිනයක් දාගන්න එක හොඳයි.';
+        return 'කල් ඉකුත් වෙන්න ළං ලේඛන ටික:\n$lines';
       }
       if (intent == SiIntent.studyProgress) {
         final progress = await db.list('study_progress');
@@ -589,11 +907,20 @@ class _AiState extends ConsumerState<AiScreen> {
           final n = DateTime.tryParse('${p['next_review'] ?? ''}');
           return n == null || !n.isAfter(now);
         }).length;
+        final correct = progress.fold<int>(
+          0,
+          (s, p) => s + ((p['correct'] as num?)?.toInt() ?? 0),
+        );
+        final wrong = progress.fold<int>(
+          0,
+          (s, p) => s + ((p['wrong'] as num?)?.toInt() ?? 0),
+        );
         final v = vocabData.isEmpty
             ? null
             : vocabData[now.day % vocabData.length];
-        return 'ඔබේ ජපන් පාඩම් 📚 ඉගෙනගත් අයිතම ${progress.length} ක්, '
-            'අද ආයෙ බලන්න තියෙන ඒවා $due ක්.'
+        return 'ඔබේ ජපන් පාඩම් 📚\n'
+            'ඉගෙනගත් අයිතම ${progress.length} ක්, අද ආයෙ බලන්න $due ක්.\n'
+            'නිවැරදි පිළිතුරු $correct ක්, වැරදි $wrong ක්.'
             '${v == null ? '' : '\nඅද වචනය: ${v.word} (${v.reading}) = ${v.si}'}';
       }
       final tasks = await db.list('tasks');
@@ -604,7 +931,7 @@ class _AiState extends ConsumerState<AiScreen> {
           'අද දවස: ඉතිරි වැඩ $pending ක්, මේ මාසේ ශේෂය '
           '${formatMoney(m.balance, app.currency)}.\n'
           'මගෙන් සිංහලෙන් අසන්න: "මේ මාසේ වියදම කීයද?", "අද tasks මොනවද?", '
-          '"ජපන් වචනයක් කියන්න", "අලාම් එකක් දාන්නේ කොහොමද?"\n'
+          '"වියදම 500 කෑම දාන්න", "ජපන් වචනයක් කියන්න".\n'
           'සාමාන්‍ය ප්‍රශ්න වලට හොඳම සිංහල උත්තර සඳහා Settings → AI තුළ '
           'ඔබේම නොමිලේ Gemini යතුරක් දාන්න.';
     } catch (_) {
@@ -613,6 +940,7 @@ class _AiState extends ConsumerState<AiScreen> {
     }
   }
 }
+
 
 // ---------- Settings ----------
 class SettingsScreen extends ConsumerWidget {
@@ -847,7 +1175,7 @@ class SettingsScreen extends ConsumerWidget {
             // No secrets: only version, settings keys (not values of
             // keys/tokens), and module counts.
             final report = StringBuffer()
-              ..writeln('MyLife OS v0.1.0 feedback')
+              ..writeln('MyLife OS v0.6.0 feedback')
               ..writeln('language=${app.settings['language']}')
               ..writeln('currency=${app.currency}')
               ..writeln(
@@ -1001,7 +1329,7 @@ class SettingsScreen extends ConsumerWidget {
         const Divider(height: 32),
         Text(app.l.t('about'), style: Theme.of(context).textTheme.titleMedium),
         const Text(
-          'MyLife OS v0.1.0 — One App. One Life. Complete Control.\n'
+          'MyLife OS v0.6.0 — One App. One Life. Complete Control.\n'
           'එකම ඇප් එකක්. එකම ජීවිතයක්. සම්පූර්ණ පාලනය.\n'
           'Offline-first. Data stays on this device unless you export it.',
         ),

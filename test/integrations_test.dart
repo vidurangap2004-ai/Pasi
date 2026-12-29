@@ -145,7 +145,7 @@ void main() {
 
     test('provider defaults are free-tier oriented', () {
       expect(AiProvider.gemini.defaultModel, contains('flash'));
-      expect(AiProvider.openrouter.defaultModel, endsWith(':free'));
+      expect(AiProvider.openrouter.defaultModel, contains('free'));
     });
   });
 }

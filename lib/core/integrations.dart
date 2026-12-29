@@ -514,14 +514,14 @@ enum AiProvider {
     'gemini',
     'Google Gemini (free tier)',
     'gemini_api_key',
-    'gemini-2.0-flash',
+    'gemini-2.5-flash',
   ),
   groq('groq', 'Groq (free plan)', 'groq_api_key', 'llama-3.3-70b-versatile'),
   openrouter(
     'openrouter',
     'OpenRouter (:free models)',
     'openrouter_api_key',
-    'meta-llama/llama-3.3-70b-instruct:free',
+    'openrouter/free',
   );
 
   const AiProvider(this.id, this.label, this.keyStorageKey, this.defaultModel);
@@ -641,6 +641,7 @@ class AiService {
     String? customBase,
     String? localContext,
     String replyLanguage = 'si',
+    List<(String, String)> history = const [],
   }) async {
     final base = aiSystemPromptFor(replyLanguage);
     final system = localContext == null
@@ -660,6 +661,13 @@ class AiService {
             ],
           },
           'contents': [
+            for (final h in history)
+              {
+                'role': h.$1 == 'assistant' ? 'model' : 'user',
+                'parts': [
+                  {'text': h.$2},
+                ],
+              },
             {
               'role': 'user',
               'parts': [
@@ -678,6 +686,7 @@ class AiService {
         'model': model,
         'messages': [
           {'role': 'system', 'content': system},
+          for (final h in history) {'role': h.$1, 'content': h.$2},
           {'role': 'user', 'content': userMessage},
         ],
       },
@@ -713,6 +722,7 @@ class FreeAiService {
   static Future<String> pollinations(
     String userMessage, {
     String replyLanguage = 'si',
+    List<(String, String)> history = const [],
   }) async {
     final json = await _postJson(
       Uri.parse('https://text.pollinations.ai/openai'),
@@ -720,6 +730,7 @@ class FreeAiService {
         'model': 'openai',
         'messages': [
           {'role': 'system', 'content': aiSystemPromptFor(replyLanguage)},
+          for (final h in history) {'role': h.$1, 'content': h.$2},
           {'role': 'user', 'content': userMessage},
         ],
       },
@@ -731,6 +742,7 @@ class FreeAiService {
   static Future<String> llm7(
     String userMessage, {
     String replyLanguage = 'si',
+    List<(String, String)> history = const [],
   }) async {
     final json = await _postJson(
       Uri.parse('https://api.llm7.io/v1/chat/completions'),
@@ -738,6 +750,7 @@ class FreeAiService {
         'model': 'default',
         'messages': [
           {'role': 'system', 'content': aiSystemPromptFor(replyLanguage)},
+          for (final h in history) {'role': h.$1, 'content': h.$2},
           {'role': 'user', 'content': userMessage},
         ],
       },
