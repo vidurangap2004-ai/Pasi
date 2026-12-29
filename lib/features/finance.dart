@@ -65,35 +65,14 @@ ButtonStyle _limeButtonStyle() => FilledButton.styleFrom(
   textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
 );
 
-ButtonStyle _segmentedStyle(BuildContext c) => ButtonStyle(
-  backgroundColor: WidgetStateProperty.resolveWith(
-    (s) => s.contains(WidgetState.selected) ? _lime : _cardBg(c),
-  ),
-  foregroundColor: WidgetStateProperty.resolveWith(
-    (s) => s.contains(WidgetState.selected)
-        ? _onLime
-        : Theme.of(c).colorScheme.onSurface,
-  ),
-  side: WidgetStatePropertyAll(
-    BorderSide(
-      color: Theme.of(c).colorScheme.outlineVariant.withValues(alpha: 0.6),
-    ),
-  ),
-  shape: WidgetStatePropertyAll(
-    RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-  ),
-);
-
 /// The one finance card: 24px radius, hairline border, optional tap.
 class _FinCard extends StatelessWidget {
   const _FinCard({
     required this.child,
     this.padding = const EdgeInsets.all(18),
-    this.onTap,
   });
   final Widget child;
   final EdgeInsets padding;
-  final VoidCallback? onTap;
   @override
   Widget build(BuildContext context) {
     final content = Padding(padding: padding, child: child);
@@ -107,7 +86,7 @@ class _FinCard extends StatelessWidget {
               .withValues(alpha: _dark(context) ? 0.35 : 0.55),
         ),
       ),
-      child: onTap == null ? content : InkWell(onTap: onTap, child: content),
+      child: content,
     );
   }
 }
@@ -212,10 +191,10 @@ class _TxRow extends StatelessWidget {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: color.withValues(alpha: _dark(context) ? 0.2 : 0.14),
-                shape: BoxShape.circle,
+                color: color,
+                borderRadius: BorderRadius.circular(14),
               ),
-              child: Icon(icon, size: 22, color: color),
+              child: Icon(icon, size: 22, color: Colors.white),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -233,7 +212,7 @@ class _TxRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '${row['category']} · ${row['account'] ?? 'Cash'}'
+                    '${row['date'] ?? ''} • ${row['category'] ?? ''}'
                     '${transfer ? ' → ${row['subcategory'] ?? ''}' : ''}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -393,40 +372,118 @@ class _QuickAction extends StatelessWidget {
     required this.label,
     required this.color,
     required this.onTap,
+    this.tileColor,
   });
   final IconData icon;
   final String label;
   final Color color;
+  final Color? tileColor;
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
-    return _FinCard(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
-      onTap: onTap,
-      child: Column(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: _dark(context) ? 0.2 : 0.14),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icon, size: 20, color: color),
+    final bg = tileColor ?? _cardBg(context);
+    final fg = tileColor == null
+        ? Theme.of(context).colorScheme.onSurface
+        : const Color(0xFF14210F);
+    return Material(
+      color: bg,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(
+          color: Theme.of(context).colorScheme.outlineVariant
+              .withValues(alpha: 0.35),
+        ),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 16),
+          child: Column(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                child: Icon(icon, size: 22, color: Colors.white),
+              ),
+              const SizedBox(height: 9),
+              Text(
+                label,
+                maxLines: 2,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.15,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              label,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 }
+
+/// Monthly trend bars (pure CustomPainter).
+class _TrendPainter extends CustomPainter {
+  const _TrendPainter(this.values, this.color, this.labelColor);
+  final List<double> values;
+  final Color color;
+  final Color labelColor;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (values.isEmpty) return;
+    final maxV = values.fold<double>(0, (a, b) => b > a ? b : a);
+    final slot = size.width / values.length;
+    final barW = slot * 0.52;
+    for (var i = 0; i < values.length; i++) {
+      final h = maxV <= 0
+          ? 4.0
+          : max(4.0, values[i] / maxV * (size.height - 8));
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(i * slot + (slot - barW) / 2, size.height - h, barW, h),
+        const Radius.circular(6),
+      );
+      canvas.drawRRect(
+        rect,
+        Paint()
+          ..color = i == values.length - 1
+              ? color
+              : color.withValues(alpha: 0.55),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TrendPainter old) =>
+      old.values.toString() != values.toString() || old.color != color;
+}
+
+/// Section header with optional See All action.
+Widget _sectionHeader(
+  BuildContext context,
+  String text, {
+  String? actionLabel,
+  VoidCallback? onAction,
+}) => Padding(
+  padding: const EdgeInsets.only(top: 24, bottom: 10),
+  child: Row(
+    children: [
+      Expanded(
+        child: Text(
+          text,
+          style: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.w800, fontSize: 18),
+        ),
+      ),
+      if (actionLabel != null && onAction != null)
+        TextButton(onPressed: onAction, child: Text('$actionLabel →')),
+    ],
+  ),
+);
 
 /// Budget card with progress bar and remaining-by-category amount.
 /// Shared by the Overview preview and the Budgets tab.
@@ -550,150 +607,181 @@ Widget _budgetCard(
   );
 }
 
-class FinanceScreen extends ConsumerWidget {
+class FinanceScreen extends ConsumerStatefulWidget {
   const FinanceScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<FinanceScreen> createState() => _FinanceScreenState();
+}
+
+class _FinanceScreenState extends ConsumerState<FinanceScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabs;
+  // Tab indexes: 0 Overview, 1 Statistics, 2 Budget & Goals, 3 Records,
+  // 4 Report PDF, then the remaining modules.
+  static const _tabCount = 13;
+  @override
+  void initState() {
+    super.initState();
+    _tabs = TabController(length: _tabCount, vsync: this);
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  void _go(int i) => _tabs.animateTo(i);
+
+  @override
+  Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
     String tr(String si, String en, String ja) => app.l.tr(si, en, ja);
-    return TabbedModule(
-      tabs: [
-        (tr('සාරාංශය', 'Overview', '概要'), const _Overview()),
-        (tr('වාර්තාව PDF', 'Report PDF', 'レポートPDF'), const _Report()),
-        (tr('වාර්තා', 'Records', '記録'), const _Transactions()),
-        (
-          tr('ගිණුම්', 'Accounts', '口座'),
-          const GenericModuleScreen(
-            config: ModuleConfig(
-              table: 'accounts',
-              title: 'Accounts (manual balances)',
-              icon: Icons.account_balance,
-              categories: ['Cash', 'Bank', 'E-money', 'Other'],
-              showAmount: true,
-              dateLabel: 'Opened / ආරම්භය',
-              notice:
-                  'Manual balances only — no bank passwords, no bank login. '
-                  'Amount = opening balance. / අතින් සටහන් කරන ශේෂ පමණි.',
-            ),
+    final labels = [
+      tr('සාරාංශය', 'Overview', '概要'),
+      tr('සංඛ්‍යාලේඛන', 'Statistics', '統計'),
+      tr('අයවැය සහ ඉලක්ක', 'Budget & Goals', '予算と目標'),
+      tr('වාර්තා', 'Records', '記録'),
+      tr('වාර්තාව PDF', 'Report PDF', 'レポートPDF'),
+      tr('ගිණුම්', 'Accounts', '口座'),
+      tr('අයවැය වාර්තා', 'Budget records', '予算記録'),
+      tr('ඉලක්ක', 'Goals', '目標'),
+      tr('බිල්පත්', 'Bills', '請求'),
+      tr('වැටුප', 'Salary', '給料'),
+      tr('ඇස්තමේන්තුව', 'Estimator', '見積もり'),
+      tr('ණය', 'Debts', '借金'),
+      tr('පරිවර්තනය', 'Converter', '換算'),
+    ];
+    return Column(
+      children: [
+        TabBar(
+          controller: _tabs,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          tabs: [for (final l in labels) Tab(text: l)],
+        ),
+        Expanded(
+          child: TabBarView(
+            controller: _tabs,
+            children: [
+              _Overview(
+                onSeeAll: () => _go(3),
+                onViewReport: () => _go(1),
+                onSetBudget: () => _go(2),
+              ),
+              const _Statistics(),
+              const _Budgets(),
+              const _Transactions(),
+              const _Report(),
+              const GenericModuleScreen(
+                config: ModuleConfig(
+                  table: 'accounts',
+                  title: 'Accounts (manual balances)',
+                  icon: Icons.account_balance,
+                  categories: ['Cash', 'Bank', 'E-money', 'Other'],
+                  showAmount: true,
+                  dateLabel: 'Opened / ආරම්භය',
+                  notice:
+                      'Manual balances only — no bank passwords, no bank login. '
+                      'Amount = opening balance. / අතින් සටහන් කරන ශේෂ පමණි.',
+                ),
+              ),
+              const GenericModuleScreen(
+                config: ModuleConfig(
+                  table: 'budgets',
+                  title: 'Budgets',
+                  icon: Icons.pie_chart,
+                  categories: ['Food', 'Transport', 'Rent', 'Study', 'Other'],
+                  showAmount: true,
+                  dateLabel: 'Month / මාසය',
+                  extraFields: ['period'],
+                ),
+              ),
+              const GenericModuleScreen(
+                config: ModuleConfig(
+                  table: 'savings_goals',
+                  title: 'Savings goals',
+                  icon: Icons.savings,
+                  statuses: ['active', 'done'],
+                  showAmount: true,
+                  dateLabel: 'Target date / ඉලක්ක දිනය',
+                  extraFields: ['saved_so_far'],
+                ),
+              ),
+              const GenericModuleScreen(
+                config: ModuleConfig(
+                  table: 'bills',
+                  title: 'Bills',
+                  icon: Icons.receipt_long,
+                  categories: [
+                    'Rent',
+                    'Utilities',
+                    'Phone',
+                    'Insurance',
+                    'Other',
+                  ],
+                  statuses: ['unpaid', 'paid'],
+                  showAmount: true,
+                  dateLabel: 'Due date / ගෙවිය යුතු දිනය',
+                  extraFields: ['recurring'],
+                ),
+              ),
+              const GenericModuleScreen(
+                config: ModuleConfig(
+                  table: 'salary_records',
+                  title: 'Salary records (actual)',
+                  icon: Icons.payments,
+                  statuses: ['estimated', 'actual'],
+                  showAmount: true,
+                  dateLabel: 'Payment date / ගෙවන දිනය',
+                  extraFields: ['employer', 'hours', 'hourly_wage'],
+                  notice: 'Mark records as estimated or actual. Estimates are not payroll. / ඇස්තමේන්තු සහ සැබෑ වැටුප වෙන් කර සටහන් කරන්න.',
+                ),
+              ),
+              const _SalaryEstimator(),
+              const GenericModuleScreen(
+                config: ModuleConfig(
+                  table: 'debts',
+                  title: 'Debts & loans',
+                  icon: Icons.handshake,
+                  categories: ['Borrowed / ණයට ගත්', 'Lent / ණයට දුන්'],
+                  statuses: ['active', 'repaid'],
+                  showAmount: true,
+                  dateLabel: 'Due date / ගෙවිය යුතු දිනය',
+                  extraFields: ['person', 'repaid_so_far'],
+                  notice: 'Record repayments in repaid_so_far; mark repaid when done.',
+                ),
+              ),
+              const CurrencyConverter(),
+            ],
           ),
         ),
-        (tr('අයවැය', 'Budgets', '予算'), const _Budgets()),
-        (
-          tr('අයවැය වාර්තා', 'Budget records', '予算記録'),
-          const GenericModuleScreen(
-            config: ModuleConfig(
-              table: 'budgets',
-              title: 'Budgets',
-              icon: Icons.pie_chart,
-              categories: ['Food', 'Transport', 'Rent', 'Study', 'Other'],
-              showAmount: true,
-              dateLabel: 'Month / මාසය',
-              extraFields: ['period'],
-            ),
-          ),
-        ),
-        (
-          tr('ඉලක්ක', 'Goals', '目標'),
-          const GenericModuleScreen(
-            config: ModuleConfig(
-              table: 'savings_goals',
-              title: 'Savings goals',
-              icon: Icons.savings,
-              statuses: ['active', 'done'],
-              showAmount: true,
-              dateLabel: 'Target date / ඉලක්ක දිනය',
-              extraFields: ['saved_so_far'],
-            ),
-          ),
-        ),
-        (
-          tr('බිල්පත්', 'Bills', '請求'),
-          const GenericModuleScreen(
-            config: ModuleConfig(
-              table: 'bills',
-              title: 'Bills',
-              icon: Icons.receipt_long,
-              categories: ['Rent', 'Utilities', 'Phone', 'Insurance', 'Other'],
-              statuses: ['unpaid', 'paid'],
-              showAmount: true,
-              dateLabel: 'Due date / ගෙවිය යුතු දිනය',
-              extraFields: ['recurring'],
-            ),
-          ),
-        ),
-        (
-          tr('වැටුප', 'Salary', '給料'),
-          const GenericModuleScreen(
-            config: ModuleConfig(
-              table: 'salary_records',
-              title: 'Salary records (actual)',
-              icon: Icons.payments,
-              statuses: ['estimated', 'actual'],
-              showAmount: true,
-              dateLabel: 'Payment date / ගෙවන දිනය',
-              extraFields: ['employer', 'hours', 'hourly_wage'],
-              notice: 'Mark records as estimated or actual. Estimates are not payroll. / ඇස්තමේන්තු සහ සැබෑ වැටුප වෙන් කර සටහන් කරන්න.',
-            ),
-          ),
-        ),
-        (tr('ඇස්තමේන්තුව', 'Estimator', '見積もり'), const _SalaryEstimator()),
-        (
-          tr('ණය', 'Debts', '借金'),
-          const GenericModuleScreen(
-            config: ModuleConfig(
-              table: 'debts',
-              title: 'Debts & loans',
-              icon: Icons.handshake,
-              categories: ['Borrowed / ණයට ගත්', 'Lent / ණයට දුන්'],
-              statuses: ['active', 'repaid'],
-              showAmount: true,
-              dateLabel: 'Due date / ගෙවිය යුතු දිනය',
-              extraFields: ['person', 'repaid_so_far'],
-              notice:
-                  'Record repayments in repaid_so_far; mark repaid when done.',
-            ),
-          ),
-        ),
-        (tr('පරිවර්තනය', 'Converter', '換算'), const CurrencyConverter()),
       ],
     );
   }
 }
 
 class _Overview extends ConsumerStatefulWidget {
-  const _Overview();
+  const _Overview({this.onSeeAll, this.onViewReport, this.onSetBudget});
+  final VoidCallback? onSeeAll;
+  final VoidCallback? onViewReport;
+  final VoidCallback? onSetBudget;
   @override
   ConsumerState<_Overview> createState() => _OverviewState();
 }
 
 class _OverviewState extends ConsumerState<_Overview> {
-  String _range = 'month';
-  final _from = TextEditingController();
-  final _to = TextEditingController();
   Future<List<List<Map<String, Object?>>>>? _future;
   int? _futureRevision;
   List<List<Map<String, Object?>>>? _lastData;
-  String? _rangeError;
-
-  @override
-  void dispose() {
-    _from.dispose();
-    _to.dispose();
-    super.dispose();
-  }
+  bool _hideBalance = false;
 
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
     final now = DateTime.now();
-    final (from, to) = switch (_range) {
-      'year' => (DateTime(now.year), DateTime(now.year, 12, 31, 23, 59)),
-      'custom' => (
-        DateTime.tryParse(_from.text) ?? monthStart(now),
-        DateTime.tryParse(_to.text) ?? monthEnd(now),
-      ),
-      _ => (monthStart(now), monthEnd(now)),
-    };
+    final from = monthStart(now);
+    final to = monthEnd(now);
     if (app.db == null) return _dbError(app, app.error);
     if (_future == null || _futureRevision != app.revision) {
       _futureRevision = app.revision;
@@ -743,224 +831,223 @@ class _OverviewState extends ConsumerState<_Overview> {
           }).toList(),
         );
         final recent = rows.take(6).toList();
-        final periodLabel = _range == 'month'
-            ? app.l.t('thisMonth')
-            : '${fmtDate(from)} → ${fmtDate(to)}';
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           children: [
-            SegmentedButton<String>(
-              style: _segmentedStyle(context),
-              showSelectedIcon: false,
-              segments: [
-                ButtonSegment(
-                  value: 'month',
-                  label: Text(app.l.tr('මාසය', 'Month', '月')),
-                ),
-                ButtonSegment(
-                  value: 'year',
-                  label: Text(app.l.tr('වසර', 'Year', '年')),
-                ),
-                ButtonSegment(
-                  value: 'custom',
-                  label: Text(app.l.tr('අභිරුචි', 'Custom', 'カスタム')),
-                ),
-              ],
-              selected: {_range},
-              onSelectionChanged: (v) => setState(() => _range = v.first),
-            ),
-            if (_range == 'custom') ...[
-              const SizedBox(height: 12),
-              TextField(
-                controller: _from,
-                keyboardType: TextInputType.datetime,
-                decoration: InputDecoration(
-                  labelText: '${app.l.tr('සිට', 'From', '開始')} YYYY-MM-DD',
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _to,
-                keyboardType: TextInputType.datetime,
-                decoration: InputDecoration(
-                  labelText: '${app.l.tr('දක්වා', 'To', '終了')} YYYY-MM-DD',
-                ),
-              ),
-              if (_rangeError != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
+            // ---- Greeting header ----
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 26,
+                  backgroundColor: _lime,
                   child: Text(
-                    _rangeError!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+                    app.profileName.isEmpty
+                        ? 'P'
+                        : app.profileName.characters.first.toUpperCase(),
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: _onLime,
                     ),
                   ),
                 ),
-              const SizedBox(height: 10),
-              FilledButton(
-                style: _limeButtonStyle(),
-                onPressed: () {
-                  final f = DateTime.tryParse(_from.text.trim());
-                  final t = DateTime.tryParse(_to.text.trim());
-                  setState(() {
-                    _rangeError = (f == null || t == null || t.isBefore(f))
-                        ? app.l.tr(
-                            'නිවැරදි දින පරාසයක් දාන්න (YYYY-MM-DD).',
-                            'Enter a valid date range (YYYY-MM-DD).',
-                            '正しい日付範囲を入力してください (YYYY-MM-DD)。',
-                          )
-                        : null;
-                  });
-                },
-                child: Text(app.l.tr('යොදන්න', 'Apply', '適用')),
-              ),
-            ],
-            const SizedBox(height: 16),
-            // ---- Balance hero (always deep-green gradient, both themes) ----
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${app.l.tr('ආයුබෝවන්', 'Hello', 'こんにちは')}, '
+                        '${app.profileName}さん 👋',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        app.l.tr(
+                          'මුදල් බුද්ධිමත්ව කළමනාකරණය කරමු!',
+                          "Let's manage your money smartly!",
+                          'お金を賢く管理しましょう！',
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, color: _muted(context)),
+                      ),
+                    ],
+                  ),
+                ),
+                Stack(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.notifications_outlined),
+                      onPressed: widget.onSetBudget,
+                    ),
+                    if (budgets.isNotEmpty)
+                      Positioned(
+                        right: 6,
+                        top: 6,
+                        child: Container(
+                          width: 18,
+                          height: 18,
+                          decoration: const BoxDecoration(
+                            color: _roseDeep,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Center(
+                            child: Text(
+                              '${budgets.length}',
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            // ---- Bright green Total Balance card ----
             Container(
               padding: const EdgeInsets.all(22),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(_cardRadius),
+                borderRadius: BorderRadius.circular(28),
                 gradient: const LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: [
-                    Color(0xFF2A3D14),
-                    Color(0xFF16210D),
-                    Color(0xFF0E120B),
+                    Color(0xFF00C853),
+                    Color(0xFF1B7A43),
+                    Color(0xFF0B3D24),
                   ],
                 ),
-                border: Border.all(color: _lime.withValues(alpha: 0.28)),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF00C853).withValues(alpha: 0.35),
+                    blurRadius: 24,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Stack(
                 children: [
-                  Row(
+                  Positioned(
+                    right: -18,
+                    top: -18,
+                    child: Icon(
+                      Icons.account_balance_wallet,
+                      size: 110,
+                      color: Colors.white.withValues(alpha: 0.14),
+                    ),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: _lime.withValues(alpha: 0.18),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.account_balance_wallet,
-                          size: 19,
-                          color: _lime,
-                        ),
+                      Row(
+                        children: [
+                          Text(
+                            app.l.tr('මුළු ශේෂය', 'Total Balance', '合計残高'),
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              _hideBalance
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                            onPressed: () =>
+                                setState(() => _hideBalance = !_hideBalance),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
                         child: Text(
-                          app.l.tr('මුළු ශේෂය', 'Total balance', '合計残高'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          _hideBalance
+                              ? '¥ ••••••'
+                              : formatMoney(totalBalance, app.currency),
                           style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white70,
+                            fontSize: 44,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -1,
+                            color: Colors.white,
                           ),
                         ),
                       ),
-                      Text(
-                        periodLabel,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.white54,
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      formatMoney(totalBalance, app.currency),
-                      style: const TextStyle(
-                        fontSize: 42,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -1,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '${fmtDate(from)} → ${fmtDate(to)} · '
-                    '${app.l.t('balance')} '
-                    '${s.balance >= 0 ? '+' : ''}'
-                    '${formatMoney(s.balance, app.currency)}'
-                    '${s.income > 0 ? ' · ${(s.balance / s.income * 100).round()}%' : ''}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12.5, color: _lime),
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _HeroPill(
-                          label: _range == 'month'
-                              ? app.l.tr(
-                                  'මෙම මාසයේ ආදායම',
-                                  'Income this month',
-                                  '今月の収入',
-                                )
-                              : app.l.t('income'),
-                          amount: '+${formatMoney(s.income, app.currency)}',
-                          icon: Icons.arrow_downward,
+                        decoration: BoxDecoration(
                           color: _lime,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${s.balance >= 0 ? '↑ +' : '↓ '}'
+                          '${formatMoney(s.balance, app.currency)} '
+                          '${app.l.tr('මෙම මාසයේ', 'this month', '今月')}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: _onLime,
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _HeroPill(
-                          label: _range == 'month'
-                              ? app.l.tr(
-                                  'මෙම මාසයේ වියදම',
-                                  'Expenses this month',
-                                  '今月の支出',
-                                )
-                              : app.l.t('expense'),
-                          amount: '-${formatMoney(s.expense, app.currency)}',
-                          icon: Icons.arrow_upward,
-                          color: _rose,
-                        ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _HeroPill(
+                              label: app.l.tr('ආදායම', 'Income', '収入'),
+                              amount: '+${formatMoney(s.income, app.currency)}',
+                              icon: Icons.arrow_downward,
+                              color: _lime,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _HeroPill(
+                              label: app.l.tr('වියදම', 'Expenses', '支出'),
+                              amount:
+                                  '-${formatMoney(s.expense, app.currency)}',
+                              icon: Icons.arrow_upward,
+                              color: _rose,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 16),
-            // ---- Prominent quick-add + type shortcuts ----
-            SizedBox(
-              height: 58,
-              child: FilledButton.icon(
-                style: _limeButtonStyle().copyWith(
-                  shape: WidgetStatePropertyAll(
-                    RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                  ),
-                ),
-                icon: const Icon(Icons.add, size: 24),
-                label: Text(
-                  app.l.tr('ගනුදෙනුවක් එකතු කරන්න', 'Add transaction', '取引を追加'),
-                ),
-                onPressed: () => _editTransaction(context, app, null),
-              ),
-            ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 18),
+            // ---- 4 colorful quick action tiles ----
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: _QuickAction(
-                    icon: Icons.arrow_downward,
-                    label: app.l.t('income'),
-                    color: _incomeColor(context),
+                    icon: Icons.add,
+                    label: app.l.tr('ආදායම එක් කරන්න', 'Add Income', '収入を追加'),
+                    color: const Color(0xFF00A651),
+                    tileColor: const Color(0xFFD9F7C4),
                     onTap: () => _editTransaction(
                       context,
                       app,
@@ -972,9 +1059,10 @@ class _OverviewState extends ConsumerState<_Overview> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: _QuickAction(
-                    icon: Icons.arrow_upward,
-                    label: app.l.t('expense'),
-                    color: _expenseColor(context),
+                    icon: Icons.remove,
+                    label: app.l.tr('වියදම එක් කරන්න', 'Add Expense', '支出を追加'),
+                    color: const Color(0xFFE5484D),
+                    tileColor: const Color(0xFFFFD9DE),
                     onTap: () => _editTransaction(
                       context,
                       app,
@@ -986,15 +1074,57 @@ class _OverviewState extends ConsumerState<_Overview> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: _QuickAction(
-                    icon: Icons.swap_horiz,
-                    label: app.l.tr('මාරුව', 'Transfer', '振替'),
-                    color: _sky,
-                    onTap: () => _editTransaction(
+                    icon: Icons.bar_chart,
+                    label: app.l.tr('වාර්තාව බලන්න', 'View Report', 'レポート'),
+                    color: const Color(0xFF2F7DE1),
+                    tileColor: const Color(0xFFD6E9FF),
+                    onTap: widget.onViewReport ?? () {},
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _QuickAction(
+                    icon: Icons.track_changes,
+                    label: app.l.tr('අයවැය සකසන්න', 'Set Budget', '予算設定'),
+                    color: const Color(0xFF8B5CF6),
+                    tileColor: const Color(0xFFE9DEFF),
+                    onTap: widget.onSetBudget ?? () {},
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(64, 50),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                    ),
+                    icon: const Icon(Icons.swap_horiz),
+                    label: Text(app.l.tr('මාරුව', 'Transfer', '振替')),
+                    onPressed: () => _editTransaction(
                       context,
                       app,
                       null,
                       initialType: 'transfer',
                     ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: _limeButtonStyle(),
+                    icon: const Icon(Icons.add),
+                    label: Text(
+                      app.l.tr('ගනුදෙනුවක්', 'Transaction', '取引'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onPressed: () => _editTransaction(context, app, null),
                   ),
                 ),
               ],
@@ -1235,9 +1365,11 @@ class _OverviewState extends ConsumerState<_Overview> {
                 ),
             ],
             // ---- Recent transactions ----
-            _sectionTitle(
+            _sectionHeader(
               context,
-              app.l.tr('මෑත ගනුදෙනු', 'Recent transactions', '最近の取引'),
+              app.l.tr('මෑත ගනුදෙනු', 'Recent Transactions', '最近の取引'),
+              actionLabel: app.l.tr('සියල්ල', 'See All', 'すべて'),
+              onAction: widget.onSeeAll,
             ),
             _FinCard(
               padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1263,6 +1395,85 @@ class _OverviewState extends ConsumerState<_Overview> {
                         ],
                       ],
                     ),
+            ),
+            const SizedBox(height: 20),
+            // ---- Smart Tip ----
+            Builder(
+              builder: (context) {
+                final top = sortedCats.isEmpty ? null : sortedCats.first;
+                final tip = top != null && s.expense > 0
+                    ? app.l.tr(
+                        'මෙම මාසයේ වැඩිම වියදම ${top.key} සඳහායි. එය ටිකක් අඩු කරමු!',
+                        'Your biggest expense this month is ${top.key}. Let\'s reduce it a little!',
+                        '今月一番の支出は${top.key}です。少し減らしましょう！',
+                      )
+                    : s.balance >= 0
+                    ? app.l.tr(
+                        'හොඳයි! මෙම මාසයේ ඉතිරිය ධනාත්මකයි. ඉලක්කයකට දාන්න.',
+                        'Great! You are saving this month. Put it toward a goal.',
+                        '素晴らしい！今月は黒字です。目標に回しましょう。',
+                      )
+                    : app.l.tr(
+                        'වියදම් ආදායමට වඩා වැඩියි. අයවැයක් සකසමු.',
+                        'Expenses are above income. Let\'s set a budget.',
+                        '支出が収入を超えています。予算を設定しましょう。',
+                      );
+                return Material(
+                  color: const Color(0xFF14532D),
+                  clipBehavior: Clip.antiAlias,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  child: InkWell(
+                    onTap: widget.onSetBudget,
+                    child: Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 46,
+                            height: 46,
+                            decoration: const BoxDecoration(
+                              color: _lime,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.lightbulb, color: _onLime),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  app.l.tr(
+                                    'ස්මාර්ට් උපදෙස',
+                                    'Smart Tip',
+                                    'スマートヒント',
+                                  ),
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  tip,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    color: Colors.white70,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right, color: Colors.white),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 20),
             OutlinedButton.icon(
@@ -1293,6 +1504,522 @@ class _OverviewState extends ConsumerState<_Overview> {
                       .showSnackBar(SnackBar(content: Text(msg)));
                 }
               },
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Statistics: Monthly/Yearly/Custom pills, balance card, income/expense,
+/// expense-by-category donut with legend %, monthly trend bars.
+class _Statistics extends ConsumerStatefulWidget {
+  const _Statistics();
+  @override
+  ConsumerState<_Statistics> createState() => _StatisticsState();
+}
+
+class _StatisticsState extends ConsumerState<_Statistics> {
+  String _range = 'month';
+  final _from = TextEditingController();
+  final _to = TextEditingController();
+  Future<List<List<Map<String, Object?>>>>? _future;
+  int? _futureRevision;
+  List<List<Map<String, Object?>>>? _lastData;
+  String? _rangeError;
+
+  @override
+  void dispose() {
+    _from.dispose();
+    _to.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = ref.watch(appStateProvider);
+    final now = DateTime.now();
+    final (from, to) = switch (_range) {
+      'year' => (DateTime(now.year), DateTime(now.year, 12, 31, 23, 59)),
+      'custom' => (
+        DateTime.tryParse(_from.text) ?? monthStart(now),
+        DateTime.tryParse(_to.text) ?? monthEnd(now),
+      ),
+      _ => (monthStart(now), monthEnd(now)),
+    };
+    if (app.db == null) return _dbError(app, app.error);
+    if (_future == null || _futureRevision != app.revision) {
+      _futureRevision = app.revision;
+      _future = Future.wait([
+        app.db!.list('transactions', orderBy: 'date DESC'),
+        app.db!.list('accounts'),
+      ]);
+    }
+    return FutureBuilder<List<List<Map<String, Object?>>>>(
+      future: _future,
+      initialData: _lastData,
+      builder: (context, snap) {
+        if (snap.hasData) _lastData = snap.data;
+        if (!snap.hasData) {
+          if (snap.hasError) return _dbError(app, snap.error);
+          return const Center(child: CircularProgressIndicator());
+        }
+        final rows = snap.data![0];
+        final balances = accountBalances(snap.data![1], rows);
+        final totalBalance = balances.values.fold<double>(0, (a, b) => a + b);
+        final s = summarizeFinance(rows, from: from, to: to);
+        final prev = summarizeFinance(
+          rows,
+          from: DateTime(from.year, from.month - 1),
+          to: DateTime(from.year, from.month, 0, 23, 59),
+        );
+        final inRange = rows.where((r) {
+          final d = DateTime.tryParse('${r['date']}');
+          return d != null && !d.isBefore(from) && !d.isAfter(to);
+        }).toList();
+        final cats = expenseByCategory(inRange);
+        final sortedCats = cats.entries.toList()
+          ..sort((a, b) => b.value.compareTo(a.value));
+        final donutEntries = sortedCats.length <= 7
+            ? sortedCats
+            : [
+                ...sortedCats.take(6),
+                MapEntry(
+                  app.l.tr('වෙනත්', 'Other', 'その他'),
+                  sortedCats.skip(6).fold<double>(0, (a, e) => a + e.value),
+                ),
+              ];
+        // Last 6 months expense trend.
+        final trendMonths = [
+          for (var i = 5; i >= 0; i--) DateTime(now.year, now.month - i),
+        ];
+        final trend = [
+          for (final m in trendMonths)
+            summarizeFinance(
+              rows,
+              from: monthStart(m),
+              to: monthEnd(m),
+            ).expense,
+        ];
+        const monthNames = [
+          'Jan',
+          'Feb',
+          'Mar',
+          'Apr',
+          'May',
+          'Jun',
+          'Jul',
+          'Aug',
+          'Sep',
+          'Oct',
+          'Nov',
+          'Dec',
+        ];
+        Widget pill(String value, String label) {
+          final selected = _range == value;
+          return Expanded(
+            child: Material(
+              color: selected ? _lime : _cardBg(context),
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(999),
+                side: BorderSide(
+                  color: Theme.of(context).colorScheme.outlineVariant
+                      .withValues(alpha: 0.5),
+                ),
+              ),
+              child: InkWell(
+                onTap: () => setState(() => _range = value),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: selected
+                          ? _onLime
+                          : Theme.of(context).colorScheme.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+          children: [
+            Text(
+              app.l.tr('සංඛ්‍යාලේඛන', 'Statistics', '統計'),
+              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                pill('month', app.l.tr('මාසික', 'Monthly', '月間')),
+                const SizedBox(width: 10),
+                pill('year', app.l.tr('වාර්ෂික', 'Yearly', '年間')),
+                const SizedBox(width: 10),
+                pill('custom', app.l.tr('අභිරුචි', 'Custom', 'カスタム')),
+              ],
+            ),
+            if (_range == 'custom') ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: _from,
+                keyboardType: TextInputType.datetime,
+                decoration: InputDecoration(
+                  labelText: '${app.l.tr('සිට', 'From', '開始')} YYYY-MM-DD',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _to,
+                keyboardType: TextInputType.datetime,
+                decoration: InputDecoration(
+                  labelText: '${app.l.tr('දක්වා', 'To', '終了')} YYYY-MM-DD',
+                ),
+              ),
+              if (_rangeError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    _rangeError!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 10),
+              FilledButton(
+                style: _limeButtonStyle(),
+                onPressed: () {
+                  final f = DateTime.tryParse(_from.text.trim());
+                  final t = DateTime.tryParse(_to.text.trim());
+                  setState(() {
+                    _rangeError = (f == null || t == null || t.isBefore(f))
+                        ? app.l.tr(
+                            'නිවැරදි දින පරාසයක් දාන්න (YYYY-MM-DD).',
+                            'Enter a valid date range (YYYY-MM-DD).',
+                            '正しい日付範囲を入力してください (YYYY-MM-DD)。',
+                          )
+                        : null;
+                  });
+                },
+                child: Text(app.l.tr('යොදන්න', 'Apply', '適用')),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(22),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(28),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0xFF00C853),
+                    Color(0xFF1B7A43),
+                    Color(0xFF0B3D24),
+                  ],
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '↗ ${app.l.tr('මෙම මාසයේ ශේෂය', 'This Month Balance', '今月の残高')}',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      formatMoney(totalBalance, app.currency),
+                      style: const TextStyle(
+                        fontSize: 40,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _lime,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${s.balance - prev.balance >= 0 ? '↑ +' : '↓ '}'
+                      '${formatMoney(s.balance - prev.balance, app.currency)} '
+                      '${app.l.tr('ගිය මාසයට වඩා', 'vs last month', '先月比')}',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: _onLime,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: _FinCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF00A651),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.arrow_downward,
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                app.l.tr('මුළු ආදායම', 'Total Income', '総収入'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: _muted(context),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            formatMoney(s.income, app.currency),
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _FinCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFE5484D),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.arrow_upward,
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                app.l.tr('මුළු වියදම', 'Total Expenses', '総支出'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: _muted(context),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            formatMoney(s.expense, app.currency),
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            _sectionTitle(
+              context,
+              app.l.tr('වර්ගය අනුව වියදම්', 'Expense by Category', 'カテゴリ別支出'),
+            ),
+            _FinCard(
+              child: donutEntries.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        app.l.t('noData'),
+                        textAlign: TextAlign.center,
+                      ),
+                    )
+                  : Row(
+                      children: [
+                        SizedBox(
+                          width: 132,
+                          height: 132,
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                child: CustomPaint(
+                                  painter: _DonutPainter(
+                                    [for (final e in donutEntries) e.value],
+                                    _donutColors,
+                                    Theme.of(context).colorScheme.outlineVariant
+                                        .withValues(alpha: 0.35),
+                                  ),
+                                ),
+                              ),
+                              Center(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 30,
+                                    ),
+                                    child: Text(
+                                      formatMoney(s.expense, app.currency),
+                                      style: const TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            children: [
+                              for (var i = 0; i < donutEntries.length; i++)
+                                Padding(
+                                  padding: EdgeInsets.only(
+                                    bottom: i == donutEntries.length - 1
+                                        ? 0
+                                        : 10,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 10,
+                                        height: 10,
+                                        decoration: BoxDecoration(
+                                          color:
+                                              _donutColors[i %
+                                                  _donutColors.length],
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          donutEntries[i].key,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                      Text(
+                                        s.expense <= 0
+                                            ? '0%'
+                                            : '${(donutEntries[i].value / s.expense * 100).round()}%',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+            _sectionTitle(
+              context,
+              app.l.tr('මාසික ප්‍රවණතාව', 'Monthly Trend', '月次推移'),
+            ),
+            _FinCard(
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: 150,
+                    width: double.infinity,
+                    child: CustomPaint(
+                      painter: _TrendPainter(
+                        trend,
+                        const Color(0xFF00C853),
+                        _muted(context),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      for (final m in trendMonths)
+                        Expanded(
+                          child: Text(
+                            monthNames[m.month - 1],
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: _muted(context),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         );
@@ -2120,6 +2847,7 @@ class _BudgetsState extends ConsumerState<_Budgets> {
       _future = Future.wait([
         app.db!.list('budgets'),
         app.db!.list('transactions'),
+        app.db!.list('savings_goals'),
       ]);
     }
     return FutureBuilder<List<List<Map<String, Object?>>>>(
@@ -2139,7 +2867,10 @@ class _BudgetsState extends ConsumerState<_Budgets> {
               !d.isAfter(monthEnd(now));
         }).toList();
         final spent = expenseByCategory(tx);
-        if (budgets.isEmpty) {
+        final goals = snap.data!.length > 2
+            ? snap.data![2]
+            : const <Map<String, Object?>>[];
+        if (budgets.isEmpty && goals.isEmpty) {
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
@@ -2172,10 +2903,15 @@ class _BudgetsState extends ConsumerState<_Budgets> {
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           children: [
+            Text(
+              app.l.tr('අයවැය සහ ඉලක්ක', 'Budget & Goals', '予算と目標'),
+              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.all(22),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(_cardRadius),
+                borderRadius: BorderRadius.circular(28),
                 gradient: const LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
@@ -2191,7 +2927,7 @@ class _BudgetsState extends ConsumerState<_Budgets> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'මෙම මාසයේ අයවැය ප්‍රගතිය Budget progress '
+                    '🎯 ${app.l.tr('මාසික අයවැය', 'Monthly Budget', '月予算')} '
                     '(${fmtDate(monthStart(now))})',
                     style: const TextStyle(
                       fontSize: 13.5,
@@ -2204,8 +2940,7 @@ class _BudgetsState extends ConsumerState<_Budgets> {
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      '${app.l.tr('ඉතිරිය', 'Remaining', '残り')} '
-                      '${formatMoney(totalRemaining, app.currency)}',
+                      formatMoney(totalLimit, app.currency),
                       style: TextStyle(
                         fontSize: 32,
                         fontWeight: FontWeight.w800,
@@ -2216,8 +2951,11 @@ class _BudgetsState extends ConsumerState<_Budgets> {
                   ),
                   const SizedBox(height: 6),
                   Text(
+                    '${app.l.tr('වියදම් කර ඇත', 'Spent', '使用済み')}: '
                     '${formatMoney(totalUsed, app.currency)} / '
-                    '${formatMoney(totalLimit, app.currency)} '
+                    '${formatMoney(totalLimit, app.currency)} · '
+                    '${app.l.tr('ඉතිරිය', 'Remaining', '残り')} '
+                    '${formatMoney(totalRemaining, app.currency)} '
                     '(${(totalRatio * 100).round()}%)',
                     style: const TextStyle(fontSize: 13, color: Colors.white70),
                   ),
@@ -2245,6 +2983,185 @@ class _BudgetsState extends ConsumerState<_Budgets> {
                   ),
                 ],
               ),
+            ),
+            if (goals.isNotEmpty) ...[
+              _sectionTitle(
+                context,
+                app.l.tr('ඉතිරි කිරීමේ ඉලක්කය', 'Savings Goal', '貯金目標'),
+              ),
+              for (final g in goals)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Builder(
+                    builder: (context) {
+                      final target = _amountOf(g);
+                      final saved =
+                          double.tryParse('${g['saved_so_far'] ?? ''}') ?? 0;
+                      final ratio = target <= 0 ? 0.0 : saved / target;
+                      return _FinCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Text(
+                                  '🐷',
+                                  style: TextStyle(fontSize: 26),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        app.l.tr(
+                                          'ඉතිරි කිරීමේ ඉලක්කය',
+                                          'Savings Goal',
+                                          '貯金目標',
+                                        ),
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: _muted(context),
+                                        ),
+                                      ),
+                                      Text(
+                                        '${g['title'] ?? ''}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const Icon(Icons.flight_takeoff, size: 30),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              '${formatMoney(saved, app.currency)} / '
+                              '${formatMoney(target, app.currency)}',
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _ProgressBar(
+                              ratio: ratio,
+                              color: const Color(0xFF00C853),
+                            ),
+                            const SizedBox(height: 6),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                '${(ratio * 100).round()}%',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: _muted(context),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+            _sectionHeader(
+              context,
+              app.l.tr('වියදම් වර්ග', 'Expense Categories', '支出カテゴリ'),
+            ),
+            _FinCard(
+              child: spent.isEmpty
+                  ? Text(app.l.t('noData'), textAlign: TextAlign.center)
+                  : Column(
+                      children: [
+                        for (final e
+                            in (spent.entries.toList()
+                              ..sort((a, b) => b.value.compareTo(a.value))))
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            child: Builder(
+                              builder: (context) {
+                                final totalSpent = spent.values.fold<double>(
+                                  0,
+                                  (a, b) => a + b,
+                                );
+                                final pct = totalSpent <= 0
+                                    ? 0.0
+                                    : e.value / totalSpent;
+                                final (icon, color) = _catMeta(e.key);
+                                return Row(
+                                  children: [
+                                    Container(
+                                      width: 42,
+                                      height: 42,
+                                      decoration: BoxDecoration(
+                                        color: color,
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Icon(
+                                        icon,
+                                        size: 21,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            e.key,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 7),
+                                          _ProgressBar(
+                                            ratio: pct,
+                                            color: color,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        Text(
+                                          formatMoney(e.value, app.currency),
+                                          style: const TextStyle(
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${(pct * 100).round()}%',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: _muted(context),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
             ),
             _sectionTitle(
               context,
