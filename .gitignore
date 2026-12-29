@@ -1,0 +1,7 @@
+.dart_tool/
+build/
+*.g.dart
+*.jks
+*.keystore
+key.properties
+.env
