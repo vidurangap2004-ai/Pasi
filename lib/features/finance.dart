@@ -381,18 +381,18 @@ class _QuickAction extends StatelessWidget {
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
-    final bg = tileColor ?? _cardBg(context);
-    final fg = tileColor == null
-        ? Theme.of(context).colorScheme.onSurface
-        : const Color(0xFF14210F);
+    // Reference style: clean white tile, near-black icon disc.
+    final bg = _cardBg(context);
+    final fg = Theme.of(context).colorScheme.onSurface;
     return Material(
       color: bg,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(22),
         side: BorderSide(
-          color: Theme.of(context).colorScheme.outlineVariant
-              .withValues(alpha: 0.35),
+          color: (tileColor ??
+                  Theme.of(context).colorScheme.outlineVariant)
+              .withValues(alpha: 0.55),
         ),
       ),
       child: InkWell(
@@ -402,10 +402,19 @@ class _QuickAction extends StatelessWidget {
           child: Column(
             children: [
               Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                child: Icon(icon, size: 22, color: Colors.white),
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: _dark(context)
+                      ? color.withValues(alpha: 0.22)
+                      : const Color(0xFF14181A),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  icon,
+                  size: 22,
+                  color: _dark(context) ? color : _lime,
+                ),
               ),
               const SizedBox(height: 9),
               Text(
@@ -654,11 +663,36 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen>
     ];
     return Column(
       children: [
-        TabBar(
-          controller: _tabs,
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          tabs: [for (final l in labels) Tab(text: l)],
+        Container(
+          margin: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: Theme.of(context).colorScheme.outlineVariant
+                  .withValues(alpha: 0.6),
+            ),
+          ),
+          child: TabBar(
+            controller: _tabs,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            dividerColor: Colors.transparent,
+            indicator: BoxDecoration(
+              color: Theme.of(context).colorScheme.primary,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            indicatorSize: TabBarIndicatorSize.tab,
+            labelColor: Theme.of(context).colorScheme.onPrimary,
+            unselectedLabelColor:
+                Theme.of(context).colorScheme.onSurfaceVariant,
+            labelStyle: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+            ),
+            splashBorderRadius: BorderRadius.circular(999),
+            tabs: [for (final l in labels) Tab(text: l, height: 42)],
+          ),
         ),
         Expanded(
           child: TabBarView(
@@ -798,7 +832,20 @@ class _OverviewState extends ConsumerState<_Overview> {
         if (snap.hasData) _lastData = snap.data;
         if (!snap.hasData) {
           if (snap.hasError) return _dbError(app, snap.error);
-          return const Center(child: CircularProgressIndicator());
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+            children: [
+              for (final h in [64.0, 210.0, 96.0, 160.0])
+                Container(
+                  height: h,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(28),
+                  ),
+                ),
+            ],
+          );
         }
         final rows = snap.data![0];
         final budgets = snap.data![2];
@@ -862,7 +909,7 @@ class _OverviewState extends ConsumerState<_Overview> {
                     children: [
                       Text(
                         '${app.l.tr('ආයුබෝවන්', 'Hello', 'こんにちは')}, '
-                        '${app.profileName}さん 👋',
+                        '${app.profileName}さん',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -917,23 +964,21 @@ class _OverviewState extends ConsumerState<_Overview> {
               ],
             ),
             const SizedBox(height: 18),
-            // ---- Bright green Total Balance card ----
+            // ---- Total Balance card: near-black like premium finance
+            // apps (reference), lime accent pill, no cartoon gradient.
             Container(
               padding: const EdgeInsets.all(22),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(28),
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Color(0xFF00C853),
-                    Color(0xFF1B7A43),
-                    Color(0xFF0B3D24),
-                  ],
+                color: _dark(context)
+                    ? const Color(0xFF101410)
+                    : const Color(0xFF111613),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.08),
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: const Color(0xFF00C853).withValues(alpha: 0.35),
+                    color: Colors.black.withValues(alpha: 0.28),
                     blurRadius: 24,
                     offset: const Offset(0, 10),
                   ),
@@ -941,13 +986,19 @@ class _OverviewState extends ConsumerState<_Overview> {
               ),
               child: Stack(
                 children: [
+                  // Lime side bar, echoing the reference card edge.
                   Positioned(
-                    right: -18,
-                    top: -18,
-                    child: Icon(
-                      Icons.account_balance_wallet,
-                      size: 110,
-                      color: Colors.white.withValues(alpha: 0.14),
+                    right: -22,
+                    top: 24,
+                    bottom: 24,
+                    child: Container(
+                      width: 10,
+                      decoration: const BoxDecoration(
+                        color: _lime,
+                        borderRadius: BorderRadius.horizontal(
+                          left: Radius.circular(8),
+                        ),
+                      ),
                     ),
                   ),
                   Column(
@@ -2381,6 +2432,17 @@ Future<void> _editTransaction(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (formError != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(
+                          formError!,
+                          style: TextStyle(
+                            color: Theme.of(ctx).colorScheme.error,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                     SegmentedButton<String>(
                       showSelectedIcon: false,
                       segments: [
@@ -2526,6 +2588,7 @@ Future<void> _editTransaction(
                     ),
                     TextField(
                       controller: amount,
+                      autofocus: existing == null,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -2544,16 +2607,6 @@ Future<void> _editTransaction(
                       controller: note,
                       decoration: InputDecoration(labelText: app.l.t('notes')),
                     ),
-                    if (formError != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(
-                          formError!,
-                          style: TextStyle(
-                            color: Theme.of(ctx).colorScheme.error,
-                          ),
-                        ),
-                      ),
                   ],
                 ),
               ),
@@ -2620,6 +2673,7 @@ Future<void> _editTransaction(
       await app.db!.update('transactions', id, row);
     }
     app.bump();
+    if (context.mounted) showSavedSnack(context, app);
     if (type == 'expense') {
       await FinanceReminders.checkBudgetAlert(app, category);
     }

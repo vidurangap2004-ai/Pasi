@@ -446,6 +446,7 @@ class _DetailState extends ConsumerState<_WordDetail> {
   Future<void> _addFlashcard() async {
     final app = ref.read(appStateProvider);
     if (app.db == null) return;
+    try {
     final e = widget.entry;
     final key = 'vocab:${e.headword}';
     final rows = await app.db!.list(
@@ -473,6 +474,13 @@ class _DetailState extends ConsumerState<_WordDetail> {
           content: Text('Flashcards වලට එක් කරන ලදී / Added to flashcards'),
         ),
       );
+    }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('සුරකින්න බැරි වුණා / Could not save: $e')),
+        );
+      }
     }
   }
 

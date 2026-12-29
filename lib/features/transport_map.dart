@@ -73,6 +73,19 @@ List<_TileStyle> _tileStyles(String customUrl) => [
       attribution: '© OpenStreetMap contributors · custom tiles',
     ),
   const _TileStyle(
+    id: 'satellite',
+    labelSi: 'Satellite',
+    labelEn: 'Satellite',
+    labelJa: 'Satellite',
+    // Esri World Imagery: real satellite photography, keyless.
+    urlTemplate:
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Esri, Maxar, Earthstar Geographics',
+    subdomains: [],
+    maxNativeZoom: 18,
+    isDark: true,
+  ),
+  const _TileStyle(
     id: 'osm',
     labelSi: 'සම්මත',
     labelEn: 'Standard',
@@ -597,17 +610,11 @@ class _MapState extends ConsumerState<TransportMap>
     final app = ref.watch(appStateProvider);
     final l = L10n('en'); // Transport labels in English.
     final styles = _tileStyles(app.settings['tile_url'] ?? '');
-    final darkTheme = Theme.of(context).brightness == Brightness.dark;
     final style = styles.firstWhere(
       (s) => s.id == _styleId,
       orElse: () => styles.firstWhere(
         (s) =>
-            s.id ==
-            (styles.first.id == 'custom'
-                ? 'custom'
-                : darkTheme
-                ? 'carto_dark'
-                : 'osm'),
+            s.id == (styles.first.id == 'custom' ? 'custom' : 'satellite'),
         orElse: () => styles.first,
       ),
     );
@@ -1729,7 +1736,9 @@ class _MapState extends ConsumerState<TransportMap>
               ),
               const SizedBox(height: 12),
               const Text(
-                '• Map: OpenStreetMap (free, no API key) — '
+                '• Satellite: Esri World Imagery — Esri, Maxar, '
+                'Earthstar Geographics.\n'
+                '• Other layers: OpenStreetMap (free, no API key) — '
                 '© OpenStreetMap contributors.\n'
                 '• Search: Nominatim, only when you tap Search.\n'
                 '• Nearby stations: Overpass, only when you tap the button.\n'

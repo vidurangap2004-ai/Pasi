@@ -9,7 +9,6 @@ import '../core/logic.dart'
     show formatMoney, monthEnd, monthStart, summarizeFinance;
 import '../core/smart.dart';
 import 'study_data.dart' show grammarData, vocabData;
-import 'tour.dart' show MiraMascot;
 
 const feedTopics = [
   'japanese',
@@ -225,7 +224,7 @@ class _FeedState extends ConsumerState<FeedScreen> {
           padding: const EdgeInsets.all(12),
           children: [
             ListTile(
-              leading: const MiraMascot(size: 52),
+              leading: const CircleAvatar(radius: 26, backgroundColor: Color(0xFFB6F09C), child: Icon(Icons.dynamic_feed, color: Color(0xFF142B0E))),
               title: Text(app.l.t('feed')),
               subtitle: Text(
                 app.l.tr(

@@ -328,13 +328,18 @@ Future<void> _editDoc(
     'file_path': existing?['file_path'],
   };
   disposeAll();
-  final existingId = existing?['id'];
-  if (existing == null || existingId is! int) {
-    await app.db!.insert('documents', row);
-  } else {
-    await app.db!.update('documents', existingId, row);
+  try {
+    final existingId = existing?['id'];
+    if (existing == null || existingId is! int) {
+      await app.db!.insert('documents', row);
+    } else {
+      await app.db!.update('documents', existingId, row);
+    }
+    app.bump();
+    if (context.mounted) showSavedSnack(context, app);
+  } catch (e) {
+    if (context.mounted) showSaveErrorSnack(context, app, e);
   }
-  app.bump();
 }
 
 // ---------- Work & Career ----------
@@ -817,12 +822,18 @@ class _ShiftsState extends ConsumerState<_Shifts> {
       return;
     }
     disposeAll();
-    final existingId = existing?['id'];
-    if (existing == null || existingId is! int) {
-      await app.db!.insert('work_shifts', row);
-    } else {
-      await app.db!.update('work_shifts', existingId, row);
+    try {
+      final existingId = existing?['id'];
+      if (existing == null || existingId is! int) {
+        await app.db!.insert('work_shifts', row);
+      } else {
+        await app.db!.update('work_shifts', existingId, row);
+      }
+    } catch (e) {
+      if (context.mounted) showSaveErrorSnack(context, app, e);
+      return;
     }
+    app.bump();
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

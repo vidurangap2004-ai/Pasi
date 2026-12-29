@@ -226,6 +226,27 @@ class AppDb {
     );
   }
 
+  final Map<String, Set<String>> _columns = {};
+
+  Future<Set<String>> _tableColumns(String table) async {
+    final cached = _columns[table];
+    if (cached != null) return cached;
+    final cols = await db.rawQuery('PRAGMA table_info($table)');
+    return _columns[table] = {for (final c in cols) '${c['name']}'};
+  }
+
+  /// Keep only real columns and convert bools to 0/1 (sqflite rejects
+  /// bool). An unknown key used to abort the whole insert — the user
+  /// tapped Save and nothing was stored, with no visible error.
+  static Map<String, Object?> sanitizeRow(
+    Map<String, Object?> row,
+    Set<String> allowed,
+  ) => {
+    for (final e in row.entries)
+      if (allowed.contains(e.key))
+        e.key: e.value is bool ? ((e.value as bool) ? 1 : 0) : e.value,
+  };
+
   Future<int> insert(String table, Map<String, Object?> row) async {
     _check(table);
     final r = {
@@ -239,7 +260,7 @@ class AppDb {
           table != 'audit_logs')
         'updated_at': _now,
     };
-    return db.insert(table, r);
+    return db.insert(table, sanitizeRow(r, await _tableColumns(table)));
   }
 
   Future<void> update(String table, int id, Map<String, Object?> row) async {
@@ -254,7 +275,10 @@ class AppDb {
         table != 'audit_logs';
     await db.update(
       table,
-      {...row, if (hasUpdatedAt) 'updated_at': _now},
+      sanitizeRow(
+        {...row, if (hasUpdatedAt) 'updated_at': _now},
+        await _tableColumns(table),
+      ),
       where: 'id = ?',
       whereArgs: [id],
     );

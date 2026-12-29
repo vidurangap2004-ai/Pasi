@@ -6,7 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app_state.dart';
 import '../core/logic.dart' show formatMoney, fmtDate;
 import '../core/report.dart';
-import 'generic_module.dart' show confirmDialog;
+import 'generic_module.dart'
+    show confirmDialog, parseAmount, showSavedSnack, showSaveErrorSnack;
 
 Map<String, Object?> _extra(Map<String, Object?> row) {
   try {
@@ -141,7 +142,7 @@ class _ShoppingState extends ConsumerState<ShoppingScreen> {
                     ),
                   );
                 } else if (e.isNotEmpty &&
-                    (double.tryParse(e) == null || double.parse(e) < 0)) {
+                    (parseAmount(e) == null || parseAmount(e)! < 0)) {
                   setS(
                     () => error = app.l.tr(
                       'නිවැරදි ඇස්තමේන්තු මිලක් ඇතුළත් කරන්න.',
@@ -173,7 +174,7 @@ class _ShoppingState extends ConsumerState<ShoppingScreen> {
       'title': title.text.trim(),
       'category': 'Food',
       'status': 'to buy',
-      'amount': double.tryParse(est.text.trim()) ?? 0,
+      'amount': parseAmount(est.text) ?? 0,
       'date': fmtDate(DateTime.now()),
       'extra': jsonEncode({
         'quantity': qty.text.trim(),
@@ -182,8 +183,13 @@ class _ShoppingState extends ConsumerState<ShoppingScreen> {
       }),
     };
     disposeAll();
-    await app.db!.insert('shopping_items', row);
-    app.bump();
+    try {
+      await app.db!.insert('shopping_items', row);
+      app.bump();
+      if (context.mounted) showSavedSnack(context, app);
+    } catch (e) {
+      if (context.mounted) showSaveErrorSnack(context, app, e);
+    }
   }
 
   @override

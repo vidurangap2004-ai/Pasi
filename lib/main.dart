@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 // ignore: deprecated_member_use
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flutter/services.dart' show HapticFeedback, SystemNavigator;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/local_auth.dart';
@@ -15,7 +16,7 @@ import 'features/dashboard.dart';
 import 'features/extras.dart' show GlobalSearchScreen;
 import 'features/feed_screen.dart' show FeedScreen;
 import 'features/games.dart' show GamesScreen;
-import 'features/tour.dart' show GuidedTour, LanguageSwitcher, MiraMascot;
+import 'features/tour.dart' show GuidedTour, LanguageSwitcher;
 import 'features/finance.dart';
 import 'features/modules.dart';
 import 'features/planner.dart';
@@ -255,7 +256,7 @@ ThemeData _appTheme(Brightness brightness) {
           surfaceTint: _deepGreen,
           shadow: const Color(0xFF22301C),
         );
-  final bg = dark ? const Color(0xFF0B0F0B) : const Color(0xFFF2F6EC);
+  final bg = dark ? const Color(0xFF0B0F0B) : const Color(0xFFE9F5DE);
   final cardBg = dark ? const Color(0xFF171E17) : Colors.white;
   final cardRadius = BorderRadius.circular(28);
   final pill = RoundedRectangleBorder(borderRadius: BorderRadius.circular(999));
@@ -593,6 +594,12 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
   // switching tabs is instant instead of destroying the screen and
   // re-running its DB queries every time — the main "freeze" feel.
   final Set<int> _visited = {0};
+  // Navigation history for system back: module switches are not
+  // Navigator routes, so without this back exited the app (or did
+  // nothing) instead of returning to the previous screen.
+  final List<int> _history = [];
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
+  DateTime? _lastBackAt;
   bool? _unlocked;
   DateTime? _backgroundAt;
 
@@ -657,16 +664,61 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
   // Bottom navigation primary destinations; the rest live under "More".
   static const _primary = [0, 1, 2, 3];
 
-  void _go(int i) {
+  void _go(int i, {bool record = true}) {
     // -1 is the More grid; anything else out of range would crash on
     // modules[_index], so clamp unknown destinations to the dashboard.
     final target = (i == -1 || (i >= 0 && i < modules.length)) ? i : 0;
     if (mounted && target != _index) {
       setState(() {
+        if (record) _history.add(_index);
         _index = target;
         _visited.add(target);
       });
     }
+  }
+
+  /// System back, in order: close drawer → previous screen in history
+  /// → dashboard → double-back to exit. Pushed routes/dialogs/sheets
+  /// sit above the Shell route, so Navigator pops those first and
+  /// this only runs when the Shell itself is on top. Keep-alive
+  /// offstage tabs add no PopScopes of their own, so nothing traps.
+  void _handleBack(AppState app) {
+    if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
+      _scaffoldKey.currentState?.closeDrawer();
+      return;
+    }
+    HapticFeedback.selectionClick();
+    if (_history.isNotEmpty) {
+      final target = _history.removeLast();
+      setState(() {
+        _index = target;
+        _visited.add(target);
+      });
+      return;
+    }
+    if (_index != 0) {
+      _go(0, record: false);
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastBackAt != null &&
+        now.difference(_lastBackAt!) < const Duration(seconds: 2)) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackAt = now;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          app.l.tr(
+            'ඉවත් වීමට නැවත back ඔබන්න',
+            'Press back again to exit',
+            'もう一度戻るを押すと終了します',
+          ),
+        ),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   bool _onboardingShown = false;
@@ -683,7 +735,9 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) {
           final l = L10n(language);
-          return AlertDialog(
+          return PopScope(
+            canPop: false,
+            child: AlertDialog(
             insetPadding: EdgeInsets.fromLTRB(
               16,
               24,
@@ -747,6 +801,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
                 child: Text(l.tr('ආරම්භ කරන්න', 'Start', '開始')),
               ),
             ],
+            ),
           );
         },
       ),
@@ -926,7 +981,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
             ),
             FilledButton(
               onPressed: () {
-                final amount = double.tryParse(amountCtrl.text.trim());
+                final amount = double.tryParse(amountCtrl.text.trim().replaceAll(',', ''));
                 if (titleCtrl.text.trim().isEmpty) {
                   setS(
                     () => error = app.l.tr(
@@ -955,13 +1010,15 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       ),
     );
     final title = titleCtrl.text.trim();
-    final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
+    final amount =
+        double.tryParse(amountCtrl.text.trim().replaceAll(',', '')) ?? 0;
     titleCtrl.dispose();
     amountCtrl.dispose();
     if (saved != true || title.isEmpty) return;
     final now = DateTime.now();
     final date =
         '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    try {
     if (choice == 'task') {
       await db.insert('tasks', {
         'kind': 'task',
@@ -986,6 +1043,24 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       if (mounted) _go(2);
     }
     app.bump();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(app.l.tr('සුරකින ලදී ✓', 'Saved ✓', '保存しました ✓')),
+        ),
+      );
+    }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '${app.l.tr('සුරකින්න බැරි වුණා', 'Could not save', '保存できませんでした')}: $e',
+            ),
+          ),
+        );
+      }
+    }
   }
 
   Widget _body() {
@@ -1073,8 +1148,25 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
     final bottomIndex = _primary.contains(_index)
         ? _primary.indexOf(_index)
         : _primary.length; // More
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack(app);
+      },
+      child: Scaffold(
+      key: _scaffoldKey,
       appBar: AppBar(
+        leading: _index == 0
+            ? IconButton(
+                icon: const Icon(Icons.menu),
+                tooltip: app.l.t('more'),
+                onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+              )
+            : IconButton(
+                icon: const Icon(Icons.arrow_back),
+                tooltip: app.l.tr('ආපසු', 'Back', '戻る'),
+                onPressed: () => _handleBack(app),
+              ),
         actions: [
           const LanguageSwitcher(compact: true),
           IconButton(
@@ -1101,18 +1193,32 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
               margin: const EdgeInsets.only(top: 12, bottom: 12),
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFF16301A), Color(0xFF3E7A2E)],
-                ),
                 borderRadius: BorderRadius.circular(24),
+                color: const Color(0xFF16301A),
+                image: DecorationImage(
+                  image: const AssetImage('assets/images/hero_mountain.webp'),
+                  fit: BoxFit.cover,
+                  onError: (_, _) {},
+                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const MiraMascot(size: 56),
+                  CircleAvatar(
+                    radius: 26,
+                    backgroundColor: _lime,
+                    child: Text(
+                      app.profileName.isEmpty
+                          ? 'P'
+                          : app.profileName.characters.first.toUpperCase(),
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: _onLime,
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 10),
                   const Text(
                     'MyLife OS',
@@ -1215,14 +1321,8 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
                 child: NavigationBar(
                   selectedIndex: bottomIndex,
                   onDestinationSelected: (i) {
-                    if (i < _primary.length) {
-                      _go(_primary[i]);
-                    } else {
-                      setState(() {
-                        _index = -1;
-                        _visited.add(-1);
-                      });
-                    }
+                    HapticFeedback.selectionClick();
+                    _go(i < _primary.length ? _primary[i] : -1);
                   },
                   destinations: [
                     for (final i in _primary)
@@ -1242,6 +1342,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
             ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -1294,7 +1395,10 @@ class _MoreGrid extends ConsumerWidget {
               Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
             ],
           ),
-          onTap: onTap,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onTap();
+          },
           onLongPress: onLongPress,
         ),
       );

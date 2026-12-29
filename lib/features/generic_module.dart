@@ -34,6 +34,34 @@ class ModuleConfig {
   final bool filePicker;
 }
 
+/// Visible save feedback for every add/edit flow: success and failure
+/// must never be silent (user reported "save/add don't work").
+void showSavedSnack(BuildContext context, AppState app) {
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(app.l.tr('සුරකින ලදී ✓', 'Saved ✓', '保存しました ✓')),
+      duration: const Duration(seconds: 2),
+    ),
+  );
+}
+
+void showSaveErrorSnack(BuildContext context, AppState app, Object e) {
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(
+        '${app.l.tr('සුරකින්න බැරි වුණා', 'Could not save', '保存できませんでした')}: $e',
+      ),
+      duration: const Duration(seconds: 5),
+    ),
+  );
+}
+
+/// Parse an amount tolerating thousands commas (¥1,000).
+double? parseAmount(String text) =>
+    double.tryParse(text.trim().replaceAll(',', ''));
+
 Future<bool> confirmDialog(
   BuildContext context,
   String title,
@@ -253,7 +281,26 @@ class _State extends ConsumerState<GenericModuleScreen> {
                       .toList();
                 }
                 if (rows.isEmpty) {
-                  return Center(child: Text(app.l.t('noData')));
+                  return Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          widget.config.icon,
+                          size: 52,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(app.l.t('noData')),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: () => _edit(context, app, null),
+                          icon: const Icon(Icons.add),
+                          label: Text(app.l.t('add')),
+                        ),
+                      ],
+                    ),
+                  );
                 }
                 return ListView.builder(
                   padding: const EdgeInsets.only(bottom: 96),
@@ -355,9 +402,10 @@ class _State extends ConsumerState<GenericModuleScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _edit(context, app, null),
-        child: const Icon(Icons.add),
+        icon: const Icon(Icons.add),
+        label: Text(app.l.t('add')),
       ),
     );
   }
@@ -413,7 +461,18 @@ class _State extends ConsumerState<GenericModuleScreen> {
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (error != null) ...[
+                  Text(
+                    error!,
+                    style: TextStyle(
+                      color: Theme.of(ctx).colorScheme.error,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 TextField(
                   controller: title,
                   autofocus: existing == null,
@@ -509,13 +568,6 @@ class _State extends ConsumerState<GenericModuleScreen> {
                     style: const TextStyle(fontSize: 12),
                   ),
                 ],
-                if (error != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    error!,
-                    style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-                  ),
-                ],
               ],
             ),
           ),
@@ -546,7 +598,7 @@ class _State extends ConsumerState<GenericModuleScreen> {
                   );
                 } else if (widget.config.showAmount &&
                     amt.isNotEmpty &&
-                    (double.tryParse(amt) == null || double.parse(amt) < 0)) {
+                    (parseAmount(amt) == null || parseAmount(amt)! < 0)) {
                   setS(
                     () => error = app.l.tr(
                       'නිවැරදි මුදලක් ඇතුළත් කරන්න.',
@@ -589,19 +641,24 @@ class _State extends ConsumerState<GenericModuleScreen> {
       'status': status,
       'date': date.text.trim().isEmpty ? null : date.text.trim(),
       'amount': widget.config.showAmount
-          ? double.tryParse(amount.text.trim())
+          ? parseAmount(amount.text)
           : existing?['amount'],
       'note': note.text.trim(),
       'extra': jsonEncode(newExtra),
     };
     disposeAll();
-    final existingId = existing?['id'];
-    if (existing == null || existingId is! int) {
-      await app.db!.insert(widget.config.table, row);
-    } else {
-      await app.db!.update(widget.config.table, existingId, row);
+    try {
+      final existingId = existing?['id'];
+      if (existing == null || existingId is! int) {
+        await app.db!.insert(widget.config.table, row);
+      } else {
+        await app.db!.update(widget.config.table, existingId, row);
+      }
+      app.bump();
+      if (context.mounted) showSavedSnack(context, app);
+    } catch (e) {
+      if (context.mounted) showSaveErrorSnack(context, app, e);
     }
-    app.bump();
   }
 }
 

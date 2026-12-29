@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'dart:math' as math;
 
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -243,9 +243,9 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                     leading: const Icon(Icons.backup),
                     title: Text(
                       app.l.tr(
-                        '⚠️ Backup එකක් ගන්න — දත්ත ආරක්ෂාව #1',
-                        '⚠️ Take a backup — data safety first',
-                        '⚠️ バックアップを作成してください',
+                        'Backup එකක් ගන්න — දත්ත ආරක්ෂාව #1',
+                        'Take a backup — data safety first',
+                        'バックアップを作成してください',
                       ),
                     ),
                     subtitle: Text(
@@ -307,7 +307,7 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          app.l.tr('💡 යෝජනා', '💡 Suggestions', '💡 提案'),
+                          app.l.tr('යෝජනා', 'Suggestions', '提案'),
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
@@ -406,9 +406,9 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                       children: [
                         Text(
                           app.l.tr(
-                            '🧠 Smart අවබෝධය (උපාංගය තුළම)',
-                            '🧠 Smart insights (on-device)',
-                            '🧠 スマート分析（端末内）',
+                            'Smart අවබෝධය (උපාංගය තුළම)',
+                            'Smart insights (on-device)',
+                            'スマート分析（端末内）',
                           ),
                           style: const TextStyle(
                             fontSize: 16,
@@ -651,8 +651,9 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.20),
+          color: Colors.black.withValues(alpha: 0.32),
           borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -679,36 +680,51 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: onTap,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
         borderRadius: BorderRadius.circular(28),
         child: Ink(
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF16301A), Color(0xFF2F6B26), Color(0xFF4E9A3D)],
-            ),
+            color: const Color(0xFF16301A),
             borderRadius: BorderRadius.circular(28),
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(28),
             child: Stack(
               children: [
-                // Photo-like scenic backdrop (mountains, sun, mist)
-                // painted once — static, cheap, no image download.
-                const Positioned.fill(
-                  child: RepaintBoundary(
-                    child: CustomPaint(painter: _ScenicPainter()),
+                // Real photorealistic mountain photo (bundled asset,
+                // decoded once at display size — no cartoon painting).
+                Positioned.fill(
+                  child: Image.asset(
+                    'assets/images/hero_mountain.webp',
+                    fit: BoxFit.cover,
+                    cacheWidth: 1080,
+                    errorBuilder: (_, _, _) => const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0xFF2C4A3B), Color(0xFF16301A)],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-                // Glass shading so text stays readable over the scene.
+                // Dark photographic shading so white text stays readable.
                 const Positioned.fill(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [Color(0x66000000), Color(0x00000000)],
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0x59000000),
+                          Color(0x1A000000),
+                          Color(0xA6000000),
+                        ],
+                        stops: [0, 0.45, 1],
                       ),
                     ),
                   ),
@@ -818,6 +834,40 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 11,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _lime,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              app.l.tr(
+                                'මුදල් බලන්න',
+                                'View finance',
+                                '家計を見る',
+                              ),
+                              style: const TextStyle(
+                                color: _onLime,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.arrow_forward,
+                              size: 17,
+                              color: _onLime,
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -1131,110 +1181,4 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
       ),
     );
   }
-}
-
-/// Static scenic backdrop for the dashboard hero — layered mountain
-/// ridges, sun glow and mist, in the spirit of premium travel apps.
-/// Painted once (shouldRepaint false), zero per-frame cost.
-class _ScenicPainter extends CustomPainter {
-  const _ScenicPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    // Sky.
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF1D3B2A), Color(0xFF2F6B26), Color(0xFF7FB069)],
-        ).createShader(Offset.zero & size),
-    );
-    // Sun glow, top right.
-    final sun = Offset(w * 0.84, h * 0.20);
-    canvas.drawCircle(
-      sun,
-      h * 0.42,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            const Color(0xFFFFF3B0).withValues(alpha: 0.85),
-            const Color(0xFFFFF3B0).withValues(alpha: 0),
-          ],
-        ).createShader(Rect.fromCircle(center: sun, radius: h * 0.42)),
-    );
-    canvas.drawCircle(sun, h * 0.075, Paint()..color = const Color(0xFFFFEC9E));
-    // Mountain ridges, far to near.
-    void ridge(double base, double amp, Color color, double seed) {
-      final path = Path()..moveTo(0, h);
-      for (var x = 0.0; x <= w; x += w / 24) {
-        final y =
-            base -
-            (math.sin(x / w * math.pi * 2.2 + seed) * 0.5 + 0.5) * amp -
-            (math.sin(x / w * math.pi * 5.1 + seed * 2) * 0.5 + 0.5) *
-                amp *
-                0.35;
-        path.lineTo(x, y);
-      }
-      path
-        ..lineTo(w, h)
-        ..close();
-      canvas.drawPath(path, Paint()..color = color);
-    }
-
-    ridge(
-      h * 0.78,
-      h * 0.34,
-      const Color(0xFF9DBE9C).withValues(alpha: 0.55),
-      1.2,
-    );
-    // Snow caps hint on the far ridge.
-    ridge(
-      h * 0.86,
-      h * 0.30,
-      const Color(0xFF4E7A45).withValues(alpha: 0.75),
-      3.4,
-    );
-    ridge(h * 1.02, h * 0.30, const Color(0xFF24401F), 5.6);
-    // Mist band.
-    canvas.drawRect(
-      Rect.fromLTWH(0, h * 0.58, w, h * 0.16),
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.white.withValues(alpha: 0),
-            Colors.white.withValues(alpha: 0.20),
-            Colors.white.withValues(alpha: 0),
-          ],
-        ).createShader(Rect.fromLTWH(0, h * 0.58, w, h * 0.16)),
-    );
-    // Pine silhouettes along the bottom edge.
-    final pine = Paint()..color = const Color(0xFF16280F);
-    for (var i = 0; i < 9; i++) {
-      final x = w * (0.04 + i * 0.115);
-      final th = h * (0.16 + (i % 3) * 0.045);
-      final tree = Path()
-        ..moveTo(x, h)
-        ..lineTo(x + th * 0.20, h - th * 0.45)
-        ..lineTo(x + th * 0.08, h - th * 0.45)
-        ..lineTo(x + th * 0.26, h - th * 0.78)
-        ..lineTo(x + th * 0.12, h - th * 0.78)
-        ..lineTo(x + th * 0.30, h - th)
-        ..lineTo(x + th * 0.48, h - th * 0.78)
-        ..lineTo(x + th * 0.34, h - th * 0.78)
-        ..lineTo(x + th * 0.52, h - th * 0.45)
-        ..lineTo(x + th * 0.40, h - th * 0.45)
-        ..lineTo(x + th * 0.60, h)
-        ..close();
-      canvas.drawPath(tree, pine);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_ScenicPainter old) => false;
 }

@@ -8,7 +8,7 @@ import '../core/logic.dart';
 import '../core/notifications.dart';
 import 'clock_alarm.dart' show ClockScreen;
 import 'stickers.dart';
-import 'generic_module.dart' show confirmDialog;
+import 'generic_module.dart' show confirmDialog, showSaveErrorSnack;
 
 const reminderOptions = <String, Duration>{
   '2 days before / දින 2කට පෙර': Duration(days: 2),
@@ -755,13 +755,20 @@ class _State extends ConsumerState<PlannerScreen> {
     }
     final db = app.db!;
     int id;
-    final existingId = existing?['id'];
-    if (existing == null || existingId is! int) {
-      id = await db.insert('tasks', row);
-    } else {
-      id = existingId;
-      await db.update('tasks', id, row);
+    try {
+      final existingId = existing?['id'];
+      if (existing == null || existingId is! int) {
+        id = await db.insert('tasks', row);
+      } else {
+        id = existingId;
+        await db.update('tasks', id, row);
+      }
+    } catch (e) {
+      if (context.mounted) showSaveErrorSnack(context, app, e);
+      return;
     }
+    // Refresh lists immediately; reminders below must not delay it.
+    app.bump();
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
