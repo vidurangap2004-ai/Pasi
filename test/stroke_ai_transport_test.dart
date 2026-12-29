@@ -133,7 +133,7 @@ void main() {
           'odpt:trainInformationText': {'ja': '現在、１５分以上の遅延はありません。'},
         },
       ]);
-      expect(info.single.railway, 'Toei.Asakusa');
+      expect(info.single.railway, 'Asakusa');
       expect(info.single.textJa, contains('遅延'));
     });
 

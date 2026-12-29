@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'sinhala_ai.dart';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
@@ -534,14 +536,8 @@ enum AiProvider {
   );
 }
 
-const aiSystemPrompt =
-    'You are the MyLife OS personal assistant for Viduranga, who lives in '
-    'Japan and speaks Sinhala. Reply primarily in Sinhala (සිංහල), using '
-    'English/Japanese terms where natural. Be concise, practical and kind. '
-    'Never invent personal data (finances, tasks, documents) — if you do not '
-    'have the user\'s data, say so and suggest checking the relevant module. '
-    'You cannot perform actions yourself; propose actions and ask the user '
-    'to confirm in the app.';
+/// Default (Sinhala) system prompt; see aiSystemPromptFor.
+String get aiSystemPrompt => aiSystemPromptFor('si');
 
 String parseOpenAiText(Map<String, Object?> json) {
   final choices = json['choices'] is List ? json['choices'] as List : const [];
@@ -644,10 +640,12 @@ class AiService {
     String userMessage, {
     String? customBase,
     String? localContext,
+    String replyLanguage = 'si',
   }) async {
+    final base = aiSystemPromptFor(replyLanguage);
     final system = localContext == null
-        ? aiSystemPrompt
-        : '$aiSystemPrompt\n\nLocal data summary (from the app, may be '
+        ? base
+        : '$base\n\nLocal data summary (from the app, may be '
               'incomplete): $localContext';
     if (provider == AiProvider.gemini) {
       final json = await _postJson(
@@ -712,13 +710,16 @@ int? parseRetryAfter(http.Response res) {
 class FreeAiService {
   /// Pollinations Classic (keyless). No Authorization header: any auth
   /// triggers 402 on the classic endpoint.
-  static Future<String> pollinations(String userMessage) async {
+  static Future<String> pollinations(
+    String userMessage, {
+    String replyLanguage = 'si',
+  }) async {
     final json = await _postJson(
       Uri.parse('https://text.pollinations.ai/openai'),
       {
         'model': 'openai',
         'messages': [
-          {'role': 'system', 'content': aiSystemPrompt},
+          {'role': 'system', 'content': aiSystemPromptFor(replyLanguage)},
           {'role': 'user', 'content': userMessage},
         ],
       },
@@ -727,13 +728,16 @@ class FreeAiService {
   }
 
   /// LLM7 anonymous OpenAI-compatible endpoint, model 'default'.
-  static Future<String> llm7(String userMessage) async {
+  static Future<String> llm7(
+    String userMessage, {
+    String replyLanguage = 'si',
+  }) async {
     final json = await _postJson(
       Uri.parse('https://api.llm7.io/v1/chat/completions'),
       {
         'model': 'default',
         'messages': [
-          {'role': 'system', 'content': aiSystemPrompt},
+          {'role': 'system', 'content': aiSystemPromptFor(replyLanguage)},
           {'role': 'user', 'content': userMessage},
         ],
       },

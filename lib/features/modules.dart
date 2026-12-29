@@ -405,6 +405,43 @@ class _Phrases extends ConsumerWidget {
   }
 }
 
+/// Pure shift-row builder (unit-testable persistence logic).
+/// Returns null when the shift is invalid (empty employer, bad times,
+/// end not after start, negative wage/break).
+Map<String, Object?>? buildShiftRow({
+  required String employer,
+  required String startAt,
+  required String endAt,
+  required String hourlyWage,
+  required String breakMinutes,
+  bool overtime = false,
+  bool night = false,
+}) {
+  final st = DateTime.tryParse(startAt.trim());
+  final en = DateTime.tryParse(endAt.trim());
+  final wage = double.tryParse(hourlyWage.trim());
+  final brk = int.tryParse(breakMinutes.trim());
+  if (employer.trim().isEmpty ||
+      st == null ||
+      en == null ||
+      !en.isAfter(st) ||
+      wage == null ||
+      wage < 0 ||
+      brk == null ||
+      brk < 0) {
+    return null;
+  }
+  return {
+    'employer': employer.trim(),
+    'start_at': startAt.trim(),
+    'end_at': endAt.trim(),
+    'hourly_wage': wage,
+    'break_minutes': brk,
+    'overtime': overtime ? 1 : 0,
+    'night': night ? 1 : 0,
+  };
+}
+
 class _Shifts extends ConsumerStatefulWidget {
   const _Shifts();
   @override
@@ -452,7 +489,32 @@ class _ShiftsState extends ConsumerState<_Shifts> {
             return const Center(child: CircularProgressIndicator());
           }
           final rows = snap.data!;
-          if (rows.isEmpty) return Center(child: Text(app.l.t('noData')));
+          if (rows.isEmpty) {
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.schedule, size: 56),
+                  const SizedBox(height: 12),
+                  Text(
+                    app.l.tr(
+                      'තවම වැඩ මුර නැහැ',
+                      'No shifts yet',
+                      'シフトはまだありません',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: () => _editShift(context, app, null),
+                    icon: const Icon(Icons.add),
+                    label: Text(
+                      app.l.tr('වැඩ මුරයක් එකතු කරන්න', 'Add shift', 'シフトを追加'),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
           var totalHours = 0.0, totalPay = 0.0;
           for (final r in rows) {
             final h = _shiftHours(r);
@@ -518,9 +580,10 @@ class _ShiftsState extends ConsumerState<_Shifts> {
           );
         },
       ),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _editShift(context, app, null),
-        child: const Icon(Icons.add),
+        icon: const Icon(Icons.add),
+        label: Text(app.l.tr('වැඩ මුරයක් එකතු කරන්න', 'Add shift', 'シフトを追加')),
       ),
     );
   }
@@ -558,6 +621,34 @@ class _ShiftsState extends ConsumerState<_Shifts> {
     final breakM = TextEditingController(
       text: '${existing?['break_minutes'] ?? '60'}',
     );
+    Future<void> pickDateTime(BuildContext ctx, TextEditingController c) async {
+      final initial =
+          DateTime.tryParse(c.text.trim()) ??
+          DateTime.now().add(const Duration(days: 1));
+      final date = await showDatePicker(
+        context: ctx,
+        initialDate: initial,
+        firstDate: DateTime(2020),
+        lastDate: DateTime(2100),
+      );
+      if (date == null || !ctx.mounted) return;
+      final time = await showTimePicker(
+        context: ctx,
+        initialTime: TimeOfDay.fromDateTime(initial),
+      );
+      if (time == null) return;
+      final dt = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        time.hour,
+        time.minute,
+      );
+      c.text =
+          '${fmtDate(dt)} ${dt.hour.toString().padLeft(2, '0')}:'
+          '${dt.minute.toString().padLeft(2, '0')}';
+    }
+
     var overtime = existing?['overtime'] == 1;
     var night = existing?['night'] == 1;
     String? error;
@@ -585,14 +676,20 @@ class _ShiftsState extends ConsumerState<_Shifts> {
                 ),
                 TextField(
                   controller: start,
+                  readOnly: true,
+                  onTap: () => pickDateTime(ctx, start),
                   decoration: InputDecoration(
+                    suffixIcon: const Icon(Icons.calendar_month),
                     labelText:
                         '${app.l.tr('ආරම්භය', 'Start', '開始')} (YYYY-MM-DD HH:MM)',
                   ),
                 ),
                 TextField(
                   controller: end,
+                  readOnly: true,
+                  onTap: () => pickDateTime(ctx, end),
                   decoration: InputDecoration(
+                    suffixIcon: const Icon(Icons.calendar_month),
                     labelText:
                         '${app.l.tr('අවසානය', 'End', '終了')} (YYYY-MM-DD HH:MM)',
                   ),
@@ -706,21 +803,34 @@ class _ShiftsState extends ConsumerState<_Shifts> {
       disposeAll();
       return;
     }
-    final row = {
-      'employer': employer.text.trim(),
-      'start_at': start.text.trim(),
-      'end_at': end.text.trim(),
-      'hourly_wage': double.tryParse(wage.text.trim()) ?? 0,
-      'break_minutes': int.tryParse(breakM.text.trim()) ?? 0,
-      'overtime': overtime ? 1 : 0,
-      'night': night ? 1 : 0,
-    };
+    final row = buildShiftRow(
+      employer: employer.text,
+      startAt: start.text,
+      endAt: end.text,
+      hourlyWage: wage.text,
+      breakMinutes: breakM.text,
+      overtime: overtime,
+      night: night,
+    );
+    if (row == null) {
+      disposeAll();
+      return;
+    }
     disposeAll();
     final existingId = existing?['id'];
     if (existing == null || existingId is! int) {
       await app.db!.insert('work_shifts', row);
     } else {
       await app.db!.update('work_shifts', existingId, row);
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            app.l.tr('වැඩ මුරය සුරකින ලදී ✓', 'Shift saved ✓', 'シフトを保存しました ✓'),
+          ),
+        ),
+      );
     }
     app.bump();
   }
@@ -758,13 +868,10 @@ class TransportScreen extends ConsumerWidget {
             ),
           ),
         ),
-        (app.l.tr('සිතියම', 'Map', '地図'), const TransportMap()),
+        ('Map', const TransportMap()),
+        ('Live trains', const OdptLiveTab()),
         (
-          app.l.tr('සජීවී (ODPT)', 'Live (ODPT)', 'ライブ（ODPT）'),
-          const OdptLiveTab(),
-        ),
-        (
-          app.l.tr('ඉතිහාසය', 'History', '履歴'),
+          'History',
           const GenericModuleScreen(
             config: ModuleConfig(
               table: 'travel_history',

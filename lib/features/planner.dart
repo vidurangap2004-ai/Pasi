@@ -44,6 +44,35 @@ String reminderLabel(AppState app, String key) => switch (key) {
   _ => app.l.tr('වේලාවටම', 'At event time', '開始時刻'),
 };
 
+/// Pure task-row builder (unit-testable persistence logic).
+Map<String, Object?> buildTaskRow({
+  required String title,
+  String kind = 'task',
+  String category = 'Personal',
+  String priority = 'medium',
+  String? dueAt,
+  String? startAt,
+  String? endAt,
+  String recurrence = 'none',
+  String reminderOffsets = '[]',
+  String note = '',
+  String status = 'pending',
+}) => {
+  'kind': kind,
+  'title': title.trim(),
+  'category': category.trim(),
+  'priority': priority,
+  'due_at': (dueAt == null || dueAt.trim().isEmpty) ? null : dueAt.trim(),
+  'start_at': (startAt == null || startAt.trim().isEmpty)
+      ? null
+      : startAt.trim(),
+  'end_at': (endAt == null || endAt.trim().isEmpty) ? null : endAt.trim(),
+  'recurrence': recurrence,
+  'reminder_offsets': reminderOffsets,
+  'note': note.trim(),
+  'status': status,
+};
+
 class PlannerScreen extends ConsumerStatefulWidget {
   const PlannerScreen({super.key});
   @override
@@ -235,7 +264,34 @@ class _State extends ConsumerState<PlannerScreen> {
                           .where((r) => r['status'] == 'done')
                           .length;
                       if (rows.isEmpty) {
-                        return Center(child: Text(app.l.t('noData')));
+                        return Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.event_note, size: 56),
+                              const SizedBox(height: 12),
+                              Text(
+                                app.l.tr(
+                                  'තවම සැලසුම් නැහැ',
+                                  'No plans yet',
+                                  '予定はまだありません',
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              FilledButton.icon(
+                                onPressed: () => _edit(context, app, null),
+                                icon: const Icon(Icons.add),
+                                label: Text(
+                                  app.l.tr(
+                                    'සැලසුමක් එකතු කරන්න',
+                                    'Add plan',
+                                    '予定を追加',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
                       }
                       return Column(
                         children: [
@@ -347,9 +403,10 @@ class _State extends ConsumerState<PlannerScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _edit(context, app, null),
-        child: const Icon(Icons.add),
+        icon: const Icon(Icons.add),
+        label: Text(app.l.tr('සැලසුමක් එකතු කරන්න', 'Add plan', '予定を追加')),
       ),
     );
   }
@@ -441,6 +498,34 @@ class _State extends ConsumerState<PlannerScreen> {
     bool validDate(String v) =>
         v.trim().isEmpty || DateTime.tryParse(v.trim()) != null;
 
+    Future<void> pickDateTime(BuildContext ctx, TextEditingController c) async {
+      final initial =
+          DateTime.tryParse(c.text.trim()) ??
+          DateTime.now().add(const Duration(days: 1));
+      final date = await showDatePicker(
+        context: ctx,
+        initialDate: initial,
+        firstDate: DateTime(2020),
+        lastDate: DateTime(2100),
+      );
+      if (date == null || !ctx.mounted) return;
+      final time = await showTimePicker(
+        context: ctx,
+        initialTime: TimeOfDay.fromDateTime(initial),
+      );
+      if (time == null) return;
+      final dt = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        time.hour,
+        time.minute,
+      );
+      c.text =
+          '${fmtDate(dt)} ${dt.hour.toString().padLeft(2, '0')}:'
+          '${dt.minute.toString().padLeft(2, '0')}';
+    }
+
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -511,21 +596,30 @@ class _State extends ConsumerState<PlannerScreen> {
                 ),
                 TextField(
                   controller: due,
+                  readOnly: true,
+                  onTap: () => pickDateTime(ctx, due),
                   decoration: InputDecoration(
+                    suffixIcon: const Icon(Icons.calendar_month),
                     labelText:
                         '${app.l.tr('අවසන් දිනය', 'Due', '期限')} (YYYY-MM-DD HH:MM)',
                   ),
                 ),
                 TextField(
                   controller: start,
+                  readOnly: true,
+                  onTap: () => pickDateTime(ctx, start),
                   decoration: InputDecoration(
+                    suffixIcon: const Icon(Icons.calendar_month),
                     labelText:
                         '${app.l.tr('ආරම්භය (අත්‍යවශ්‍ය නොවේ)', 'Start (optional)', '開始（任意）')} (YYYY-MM-DD HH:MM)',
                   ),
                 ),
                 TextField(
                   controller: end,
+                  readOnly: true,
+                  onTap: () => pickDateTime(ctx, end),
                   decoration: InputDecoration(
+                    suffixIcon: const Icon(Icons.calendar_month),
                     labelText:
                         '${app.l.tr('අවසානය (අත්‍යවශ්‍ය නොවේ)', 'End (optional)', '終了（任意）')} (YYYY-MM-DD HH:MM)',
                   ),
@@ -640,19 +734,19 @@ class _State extends ConsumerState<PlannerScreen> {
       }
       return;
     }
-    final row = <String, Object?>{
-      'kind': kind,
-      'title': title.text.trim(),
-      'category': category.text.trim(),
-      'priority': priority,
-      'due_at': due.text.trim().isEmpty ? null : due.text.trim(),
-      'start_at': start.text.trim().isEmpty ? null : start.text.trim(),
-      'end_at': end.text.trim().isEmpty ? null : end.text.trim(),
-      'recurrence': recurrence,
-      'reminder_offsets': jsonEncode(selectedReminders.toList()),
-      'note': note.text.trim(),
-      'status': existing?['status'] ?? 'pending',
-    };
+    final row = buildTaskRow(
+      title: title.text,
+      kind: kind,
+      category: category.text,
+      priority: priority,
+      dueAt: due.text,
+      startAt: start.text,
+      endAt: end.text,
+      recurrence: recurrence,
+      reminderOffsets: jsonEncode(selectedReminders.toList()),
+      note: note.text,
+      status: '${existing?['status'] ?? 'pending'}',
+    );
     final dueText = due.text.trim();
     final startText = start.text.trim();
     final titleText = title.text.trim();
@@ -667,6 +761,15 @@ class _State extends ConsumerState<PlannerScreen> {
     } else {
       id = existingId;
       await db.update('tasks', id, row);
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            app.l.tr('සැලසුම සුරකින ලදී ✓', 'Plan saved ✓', '予定を保存しました ✓'),
+          ),
+        ),
+      );
     }
     // Schedule reminders; only claim success on plugin confirmation.
     final base = DateTime.tryParse(dueText) ?? DateTime.tryParse(startText);

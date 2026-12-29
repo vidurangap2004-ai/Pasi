@@ -1168,11 +1168,17 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
         ),
       ),
       body: _body(),
-      floatingActionButton: FloatingActionButton(
-        tooltip: app.l.t('quickAdd'),
-        onPressed: () => _quickAdd(context, app),
-        child: const Icon(Icons.add),
-      ),
+      // Quick-add only on the dashboard: a shell FAB on every screen
+      // sat exactly on top of each module's own + button (Planner add
+      // plan, Work add shift, Finance...), so those could never be tapped.
+      floatingActionButton: _index == 0
+          ? FloatingActionButton.extended(
+              tooltip: app.l.t('quickAdd'),
+              onPressed: () => _quickAdd(context, app),
+              icon: const Icon(Icons.add),
+              label: Text(app.l.t('quickAdd')),
+            )
+          : null,
       // Floating pill navigation: rounded container lifted off the
       // screen edges, lime indicator behind the selected destination.
       // Scaffold still reserves its space, so module content (and the

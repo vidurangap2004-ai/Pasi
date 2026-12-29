@@ -51,7 +51,10 @@ class StationPlace {
   final double? distanceMeters;
 }
 
-String _shortId(Object? v) => '${v ?? ''}'.split(':').last;
+/// 'odpt.Station:Toei.Asakusa.Sengakuji' -> 'Sengakuji',
+/// 'odpt.Operator:Toei' -> 'Toei'. Null/empty -> ''.
+String _shortId(Object? v) =>
+    '${v ?? ''}'.split(':').last.split('.').last;
 
 List<TrainInfo> parseOdptTrainInfoList(Object? decoded) {
   if (decoded is! List) return const [];
@@ -132,13 +135,13 @@ class OdptLiveService {
           )
           .timeout(const Duration(seconds: 25));
     } on TimeoutException {
-      throw IntegrationException('ODPT timeout / ජාලය ප්‍රමාදයි.');
+      throw IntegrationException('ODPT timed out. Check your connection and tap Retry.');
     } catch (_) {
-      throw IntegrationException('ODPT network error / ජාල දෝෂයකි (offline?).');
+      throw IntegrationException('Network error (offline?). Check your connection and tap Retry.');
     }
     if (res.statusCode == 401 || res.statusCode == 403) {
       throw IntegrationException(
-        'ODPT key rejected (${res.statusCode}). යතුර පරීක්ෂා කරන්න.',
+        'ODPT key rejected (${res.statusCode}). Check your key in Settings.',
         statusCode: res.statusCode,
       );
     }

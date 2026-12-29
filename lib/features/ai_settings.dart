@@ -15,6 +15,7 @@ import '../core/l10n.dart';
 import '../core/integrations.dart';
 import '../core/notifications.dart';
 import '../core/logic.dart';
+import '../core/sinhala_ai.dart';
 import '../core/reminders.dart';
 import 'free_services.dart' show FreeServicesScreen;
 import 'essentials.dart' show ReliabilityWizard, TrashScreen;
@@ -150,13 +151,23 @@ class _AiState extends ConsumerState<AiScreen> {
           Wrap(
             spacing: 8,
             children: [
-              for (final s in [
-                'මුදල් සාරාංශය',
-                'අද කාර්යයන්',
-                'ලේඛන කල් ඉකුත්වීම',
-                'ජපන් අධ්‍යාපනය',
-                'දෛනික සාරාංශය',
-              ])
+              for (final s
+                  in app.l.lang == 'si'
+                      ? [
+                          'මේ මාසේ වියදම කීයද?',
+                          'අද tasks මොනවද?',
+                          'ජපන් වචනයක් කියන්න',
+                          'ලේඛන කල් ඉකුත් වෙන්නේ කවදාද?',
+                          'අද දවස කොහොමද?',
+                        ]
+                      : app.l.lang == 'ja'
+                      ? ['今月の支出は？', '今日のタスクは？', '日本語の単語を教えて', '書類の期限は？']
+                      : [
+                          'How much did I spend this month?',
+                          'What are my tasks today?',
+                          'Teach me a Japanese word',
+                          'When do my documents expire?',
+                        ])
                 ActionChip(
                   label: Text(s),
                   onPressed: _typing ? null : () => _send(app, s),
@@ -171,7 +182,11 @@ class _AiState extends ConsumerState<AiScreen> {
                   child: TextField(
                     controller: _input,
                     decoration: InputDecoration(
-                      hintText: app.l.tr('අසන්න…', 'Ask…', '質問…'),
+                      hintText: app.l.tr(
+                        'සිංහලෙන් අසන්න… උදා: මේ මාසේ වියදම කීයද?',
+                        'Ask anything…',
+                        '質問してください…',
+                      ),
                       border: const OutlineInputBorder(),
                     ),
                     onSubmitted: (v) => _send(app, v),
@@ -194,6 +209,13 @@ class _AiState extends ConsumerState<AiScreen> {
                       return;
                     }
                     await speech.listen(
+                      listenOptions: SpeechListenOptions(
+                        localeId: app.l.lang == 'si'
+                            ? 'si_LK'
+                            : app.l.lang == 'ja'
+                            ? 'ja_JP'
+                            : 'en_US',
+                      ),
                       onResult: (r) {
                         if (!mounted) return;
                         _input.text = r.recognizedWords;
@@ -360,6 +382,8 @@ class _AiState extends ConsumerState<AiScreen> {
     // Personal-data questions were already answered above, on-device only,
     // unless the user explicitly enabled sending a summary context to
     // their own key provider (default off; never to keyless services).
+    final wantSi = wantsSinhalaReply(q, app.language);
+    final replyLang = wantSi ? 'si' : app.language;
     final attempts = <AiAttempt>[];
     final manual = app.settings['ai_mode'] == 'manual';
     final manualId = app.settings['ai_manual_provider'] ?? 'gemini';
@@ -396,13 +420,18 @@ class _AiState extends ConsumerState<AiScreen> {
         AiAttempt(
           'own_${provider.id}',
           provider.label,
-          () => AiService.chat(
-            provider,
-            key,
-            model,
+          () => ensureSinhalaReply(
+            (msg) => AiService.chat(
+              provider,
+              key,
+              model,
+              msg,
+              customBase: app.settings['ai_base_url'],
+              localContext: contextSummary,
+              replyLanguage: replyLang,
+            ),
             q,
-            customBase: app.settings['ai_base_url'],
-            localContext: contextSummary,
+            requireSinhala: wantSi,
           ),
         ),
       );
@@ -413,14 +442,26 @@ class _AiState extends ConsumerState<AiScreen> {
         AiAttempt(
           'pollinations',
           'Pollinations (නොමිලේ)',
-          () => FreeAiService.pollinations(q),
+          () => ensureSinhalaReply(
+            (msg) => FreeAiService.pollinations(msg, replyLanguage: replyLang),
+            q,
+            requireSinhala: wantSi,
+          ),
         ),
       );
     }
     if ((!manual || manualId == 'llm7') &&
         app.settings['ai_llm7_enabled'] != 'false') {
       attempts.add(
-        AiAttempt('llm7', 'LLM7 (නොමිලේ)', () => FreeAiService.llm7(q)),
+        AiAttempt(
+          'llm7',
+          'LLM7 (නොමිලේ)',
+          () => ensureSinhalaReply(
+            (msg) => FreeAiService.llm7(msg, replyLanguage: replyLang),
+            q,
+            requireSinhala: wantSi,
+          ),
+        ),
       );
     }
     if (attempts.isNotEmpty) {
@@ -438,6 +479,7 @@ class _AiState extends ConsumerState<AiScreen> {
         chain,
         attempts,
         onDevice: () => _onDeviceFallback(app, q),
+        requireSinhala: wantSi,
       );
       if (mounted) setState(() => _lastProvider = result.providerLabel);
       return result.text;
@@ -445,41 +487,129 @@ class _AiState extends ConsumerState<AiScreen> {
     return _onDeviceFallback(app, q);
   }
 
-  /// Always-visible on-device answer: greeting, dictionary lookup,
-  /// daily summary and clear next steps. Never silence.
+  /// Always-visible on-device answer in natural Sinhala: greeting,
+  /// thanks, date/time, Japanese phrases, how-to help, dictionary,
+  /// money/tasks/documents/summary from real local data. Never silence.
   Future<String> _onDeviceFallback(AppState app, String q) async {
-    final lower = q.toLowerCase();
-    if (lower.contains('ආයුබෝවන්') ||
-        lower.contains('hello') ||
-        lower.contains('hi') ||
-        q.contains('こんにちは')) {
-      return 'ආයුබෝවන් ${app.profileName}! 🌸 මම Mira. '
-          'මගෙන් අසන්න: මුදල් සාරාංශය, අද කාර්යයන්, ලේඛන, ජපන් වචනයක් '
-          '(උදා: වතුර / water), හෝ "කාර්යයක් එකතු කරන්න: ..."';
+    final now = DateTime.now();
+    final intent = detectSiIntent(q);
+    switch (intent) {
+      case SiIntent.phrase:
+        return japanesePhraseAnswerSi(q)!;
+      case SiIntent.thanks:
+        return 'ඔබටත් ස්තූතියි ${app.profileName}! 🌸 තව මොනවා හරි ඕනේ නම් අසන්න.';
+      case SiIntent.greeting:
+        return 'ආයුබෝවන් ${app.profileName}! 🌸 මම Mira. '
+            'මගෙන් සිංහලෙන්ම අසන්න පුළුවන්: "මේ මාසේ වියදම කීයද?", '
+            '"අද tasks මොනවද?", "ජපන් වචනයක් කියන්න", '
+            'නැත්නම් ජපන් වාක්‍යයක තේරුම (උදා: ありがとう).';
+      case SiIntent.dateTime:
+        return sinhalaDateTimeAnswer(now);
+      case SiIntent.howTo:
+        final h = howToAnswerSi(q);
+        if (h != null) return h;
+      case SiIntent.studyWord:
+        final words = searchStarterVocab(q);
+        if (words.isNotEmpty) {
+          final v = words.first;
+          return '🇯🇵 ${v.word} (${v.reading}, ${v.romaji})\n'
+              'සිංහල තේරුම: ${v.si}\nඋදාහරණය: ${v.example}';
+        }
+        if (vocabData.isNotEmpty) {
+          final v = vocabData[now.day % vocabData.length];
+          return 'අද ජපන් වචනය 🌸\n🇯🇵 ${v.word} (${v.reading}, ${v.romaji})\n'
+              'සිංහල තේරුම: ${v.si}\nඋදාහරණය: ${v.example}\n'
+              'තව වචනයක් ඕනේ නම් Study → Dictionary එකේ සිංහලෙන්ම හොයන්න පුළුවන්.';
+        }
+      default:
+        break;
     }
+    // Dictionary lookup by Sinhala/English/Japanese/romaji.
     final words = searchStarterVocab(q);
-    if (words.isNotEmpty) {
+    if (words.isNotEmpty && q.trim().length <= 30) {
       final v = words.first;
-      return '${v.word} (${v.reading}, ${v.romaji}) = ${v.si} / ${v.en}. '
-          'උදාහරණය: ${v.example}';
+      return '🇯🇵 ${v.word} (${v.reading}, ${v.romaji})\n'
+          'සිංහල තේරුම: ${v.si} (${v.en})\nඋදාහරණය: ${v.example}';
     }
     try {
       final db = app.db!;
-      final now = DateTime.now();
+      if (intent == SiIntent.money) {
+        final tx = await db.list('transactions');
+        final m = summarizeFinance(
+          tx,
+          from: monthStart(now),
+          to: monthEnd(now),
+        );
+        final cats = expenseByCategory(tx);
+        final top = cats.entries.isEmpty
+            ? null
+            : (cats.entries.toList()
+                    ..sort((a, b) => b.value.compareTo(a.value)))
+                  .first;
+        return 'මේ මාසේ ඔබේ මුදල් තත්ත්වය 💰\n'
+            'ආදායම: ${formatMoney(m.income, app.currency)}\n'
+            'වියදම: ${formatMoney(m.expense, app.currency)}\n'
+            'ඉතිරි ශේෂය: ${formatMoney(m.balance, app.currency)}'
+            '${top == null ? '' : '\nවැඩිපුරම වියදම් වුණේ ${top.key} වලට (${formatMoney(top.value, app.currency)}).'}';
+      }
+      if (intent == SiIntent.tasks) {
+        final tasks = await db.list('tasks');
+        final pending = tasks.where((t) => t['status'] != 'done').toList();
+        final today = pending.where((t) {
+          final d = DateTime.tryParse('${t['due_at'] ?? ''}');
+          return d != null && isSameDay(d, now);
+        }).toList();
+        if (pending.isEmpty) {
+          return 'අද කරන්න ඉතිරි වැඩ නැහැ, ඔක්කොම ඉවරයි! 🎉';
+        }
+        final lines = (today.isEmpty ? pending.take(5) : today)
+            .map((t) => '• ${t['title']}')
+            .join('\n');
+        return 'අද ඔබේ වැඩ ${today.length} ක් තියෙනවා, '
+            'ඔක්කොම ඉතිරි වැඩ ${pending.length} ක්.\n$lines';
+      }
+      if (intent == SiIntent.documents) {
+        final docs = await db.list('documents', orderBy: 'expiry_date ASC');
+        final soon = docs.where((d) {
+          final e = DateTime.tryParse('${d['expiry_date'] ?? ''}');
+          return e != null && daysUntil(e, now) <= 90;
+        }).toList();
+        if (soon.isEmpty) {
+          return 'දින 90ක් ඇතුළත කල් ඉකුත් වෙන ලේඛන නැහැ. හොඳයි! ✅';
+        }
+        final lines = soon
+            .map((d) => '• ${d['title']}: ${d['expiry_date']}')
+            .join('\n');
+        return 'කල් ඉකුත් වෙන්න ළං ලේඛන ටික:\n$lines\n'
+            'අලුත් කරන්න දිනයක් දාගන්න එක හොඳයි.';
+      }
+      if (intent == SiIntent.studyProgress) {
+        final progress = await db.list('study_progress');
+        final due = progress.where((p) {
+          final n = DateTime.tryParse('${p['next_review'] ?? ''}');
+          return n == null || !n.isAfter(now);
+        }).length;
+        final v = vocabData.isEmpty
+            ? null
+            : vocabData[now.day % vocabData.length];
+        return 'ඔබේ ජපන් පාඩම් 📚 ඉගෙනගත් අයිතම ${progress.length} ක්, '
+            'අද ආයෙ බලන්න තියෙන ඒවා $due ක්.'
+            '${v == null ? '' : '\nඅද වචනය: ${v.word} (${v.reading}) = ${v.si}'}';
+      }
       final tasks = await db.list('tasks');
       final pending = tasks.where((t) => t['status'] != 'done').length;
       final tx = await db.list('transactions');
       final m = summarizeFinance(tx, from: monthStart(now), to: monthEnd(now));
       return 'දැනට online AI එකට සම්බන්ධ වෙන්න බැරි වුණා, ඒත් මම මෙතන ඉන්නවා 🌸\n'
-          'ඔබේ තත්ත්වය: ඉතිරි කාර්යයන් $pending ක්, මෙම මාසයේ ශේෂය '
+          'අද දවස: ඉතිරි වැඩ $pending ක්, මේ මාසේ ශේෂය '
           '${formatMoney(m.balance, app.currency)}.\n'
-          'මගෙන් අසන්න පුළුවන්: "මුදල්", "කාර්යයන්", "ලේඛන", "ජපන් අධ්‍යාපනය", '
-          'ජපන් වචනයක් (වතුර/water/水), හෝ "කාර්යයක් එකතු කරන්න: ..."\n'
-          'සාමාන්‍ය ප්‍රශ්න වලට හොඳම උත්තර සඳහා Settings → ඒකාබද්ධතා තුළ '
+          'මගෙන් සිංහලෙන් අසන්න: "මේ මාසේ වියදම කීයද?", "අද tasks මොනවද?", '
+          '"ජපන් වචනයක් කියන්න", "අලාම් එකක් දාන්නේ කොහොමද?"\n'
+          'සාමාන්‍ය ප්‍රශ්න වලට හොඳම සිංහල උත්තර සඳහා Settings → AI තුළ '
           'ඔබේම නොමිලේ Gemini යතුරක් දාන්න.';
     } catch (_) {
-      return 'ආයුබෝවන්! මම Mira 🌸 අසන්න: මුදල්, කාර්යයන්, ලේඛන, '
-          'ජපන් අධ්‍යාපනය, හෝ ජපන් වචනයක්.';
+      return 'ආයුබෝවන්! මම Mira 🌸 සිංහලෙන් අසන්න: වියදම, අද වැඩ, '
+          'ජපන් වචනයක්, නැත්නම් වෙලාව.';
     }
   }
 }

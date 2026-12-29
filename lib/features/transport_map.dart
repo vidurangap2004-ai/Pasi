@@ -288,7 +288,7 @@ class _MapState extends ConsumerState<TransportMap>
     try {
       if (!await Geolocator.isLocationServiceEnabled()) {
         _showMessage(
-          'Location service අක්‍රියයි. Settings වලින් සක්‍රිය කරන්න, නැතිනම් ස්ථානය සොයන්න.',
+          'Location service is off. Turn it on in Settings, or search for a place.',
           action: 'locationSettings',
         );
         return false;
@@ -305,16 +305,16 @@ class _MapState extends ConsumerState<TransportMap>
       }
       if (permission == LocationPermission.deniedForever) {
         _showMessage(
-          'Location අවසරය අක්‍රිය කර ඇත. Settings වලින් සක්‍රිය කරන්න, '
-          'නැතිනම් ස්ථානය සොයන්න. (Manual search still works.)',
+          'Location permission is permanently denied. Turn it on in '
+          'Settings, or search manually.',
           action: 'appSettings',
         );
         return false;
       }
       if (permission == LocationPermission.denied) {
         _showMessage(
-          'Location අවසරය ලැබුණේ නැත. සිතියම අතින් ගෙන යන්න හෝ ස්ථානය සොයන්න. '
-          '(Manual search still works.)',
+          'Location permission denied. Move the map manually or search '
+          'for a place.',
         );
         return false;
       }
@@ -343,7 +343,7 @@ class _MapState extends ConsumerState<TransportMap>
   }
 
   Future<bool?> _showPermissionRationale() {
-    final l = ref.read(appStateProvider).l;
+    final l = L10n('en'); // Transport labels in English (user request).
     return showModalBottomSheet<bool>(
       context: context,
       backgroundColor: _chromeSolid,
@@ -369,9 +369,9 @@ class _MapState extends ConsumerState<TransportMap>
             ),
             const SizedBox(height: 8),
             const Text(
-              'Location අවසරය ඉල්ලන්නේ ඔබ බොත්තම එබූ විට පමණි. ඔබේ ස්ථානය '
-              'කිසිම තැනකට upload නොවේ; ආසන්න ස්ථාන සෙවීම ඔබ එබූ විට පමණක් '
-              'එම ඛණ්ඩාංක Overpass (OpenStreetMap) වෙත යැවේ.',
+              'Location is requested only when you tap the button. Your '
+              'location is never uploaded; nearby search sends coordinates '
+              'to Overpass (OpenStreetMap) only when you tap it.',
               style: TextStyle(color: _muted, height: 1.45),
             ),
             const SizedBox(height: 20),
@@ -444,7 +444,7 @@ class _MapState extends ConsumerState<TransportMap>
         _lastNearbyCenter = target;
         _searchThisArea = false;
         if (places.isEmpty) {
-          _message = 'ආසන්නයේ ස්ථාන හමු නොවීය (radius 1.2km).';
+          _message = 'No nearby stations found (1.2 km radius).';
         }
       });
     } on IntegrationException catch (e) {
@@ -470,7 +470,7 @@ class _MapState extends ConsumerState<TransportMap>
       final results = await NearbyService.searchPlace(q);
       if (!mounted) return;
       if (results.isEmpty) {
-        _showMessage('ප්‍රතිඵල නැත: $q');
+        _showMessage('No results: $q');
         return;
       }
       final first = results.first;
@@ -595,7 +595,7 @@ class _MapState extends ConsumerState<TransportMap>
   Widget build(BuildContext context) {
     super.build(context); // keep-alive
     final app = ref.watch(appStateProvider);
-    final l = app.l;
+    final l = L10n('en'); // Transport labels in English.
     final styles = _tileStyles(app.settings['tile_url'] ?? '');
     final darkTheme = Theme.of(context).brightness == Brightness.dark;
     final style = styles.firstWhere(
@@ -699,7 +699,7 @@ class _MapState extends ConsumerState<TransportMap>
                     _lastTileErrorAt = now;
                     _showMessage(
                       l.tr(
-                        'සිතියම් කොටස් පූරණය නොවීය (offline විය හැක).',
+                        'Map tiles could not load (you may be offline).',
                         'Map tiles could not load (you may be offline).',
                         '地図タイルを読み込めませんでした（オフラインの可能性）。',
                       ),
@@ -808,7 +808,7 @@ class _MapState extends ConsumerState<TransportMap>
                     cursorColor: _lime,
                     decoration: InputDecoration(
                       hintText: l.tr(
-                        'ස්ථානය / දුම්රිය ස්ථානය සොයන්න',
+                        'Search place / station',
                         'Search place or station',
                         '場所・駅を検索',
                       ),
@@ -873,7 +873,7 @@ class _MapState extends ConsumerState<TransportMap>
                   _MapChip(
                     icon: Icons.refresh,
                     label: l.tr(
-                      'මෙම ප්‍රදේශය සොයන්න',
+                      'Search this area',
                       'Search this area',
                       'このエリアを検索',
                     ),
@@ -1435,7 +1435,7 @@ class _MapState extends ConsumerState<TransportMap>
               padding: const EdgeInsets.only(top: 8, right: 8),
               child: Text(
                 l.tr(
-                  'මාර්ග තොරතුරු OSM ප්‍රතිඵලයේ නැත — Live (ODPT) tab එක බලන්න.',
+                  'No route info in OSM result — see the Live trains tab.',
                   'Line/operator not in the OSM result — see the Live (ODPT) tab.',
                   '路線情報はOSM結果に含まれません。Live（ODPT）タブをご覧ください。',
                 ),
@@ -1600,7 +1600,7 @@ class _MapState extends ConsumerState<TransportMap>
               const SizedBox(height: 4),
               Text(
                 l.tr(
-                  'සියල්ල නොමිලේ, API key නැත. OpenStreetMap දත්ත.',
+                  'All free, no API key. OpenStreetMap data.',
                   'All free, no API key. OpenStreetMap data.',
                   'すべて無料、APIキー不要。OpenStreetMapデータ。',
                 ),
@@ -1729,14 +1729,14 @@ class _MapState extends ConsumerState<TransportMap>
               ),
               const SizedBox(height: 12),
               const Text(
-                '• සිතියම: OpenStreetMap (නොමිලේ, API key නැත) — '
+                '• Map: OpenStreetMap (free, no API key) — '
                 '© OpenStreetMap contributors.\n'
-                '• සෙවීම: Nominatim, ඔබ Search එබූ විට පමණි.\n'
-                '• ආසන්න ස්ථාන: Overpass, ඔබ බොත්තම එබූ විට පමණි.\n'
-                '• Location අවසරය ඉල්ලන්නේ ඔබ බොත්තම එබූ විට පමණි; '
-                'ස්ථානය upload නොවේ.\n'
-                '• දුර සරල රේඛා දුරයි; සජීවී දුම්රිය Live (ODPT) tab එකේ.\n'
-                '• දිගු එබීමෙන් pin එකක් තබන්න.',
+                '• Search: Nominatim, only when you tap Search.\n'
+                '• Nearby stations: Overpass, only when you tap the button.\n'
+                '• Location is requested only on tap; never uploaded.\n'
+                '• Distances are straight-line; live trains are in the '
+                'Live trains tab.\n'
+                '• Long-press to drop a pin.',
                 style: TextStyle(color: _muted, height: 1.55, fontSize: 13.5),
               ),
             ],
@@ -1826,6 +1826,7 @@ class _LiveState extends ConsumerState<OdptLiveTab> {
   List<TrainInfo> _info = const [];
   List<LiveTrain> _trains = const [];
   String? _error;
+  String? _trainsError;
   String? _fetchedAt;
   bool _loading = false;
   bool _hasKey = false;
@@ -1834,42 +1835,55 @@ class _LiveState extends ConsumerState<OdptLiveTab> {
   @override
   void initState() {
     super.initState();
-    SecureKeys.has('transport_api_key')
-        .then((v) {
-          if (mounted) setState(() => _hasKey = v);
-        })
-        .catchError((_) {});
+    // Auto-load live trains when the tab opens — no tap needed.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _fetch());
   }
 
   Future<void> _fetch() async {
+    if (_loading) return;
     setState(() {
       _loading = true;
       _error = null;
+      _trainsError = null;
     });
     try {
       final key = await SecureKeys.get('transport_api_key');
       final challengeKey = await SecureKeys.get('odpt_challenge_key');
-      final info = await OdptLiveService.trainInfo(
-        key,
-        challengeKey: challengeKey,
-      );
-      List<LiveTrain> trains = const [];
-      try {
-        trains = await OdptLiveService.trains(key);
-      } on IntegrationException {
-        // Status still useful if train list endpoint is unavailable.
-      }
-      if (mounted) {
-        setState(() {
-          _info = info;
-          _trains = trains;
-          _fetchedAt = DateTime.now().toString().substring(0, 19);
-        });
-      }
-    } on IntegrationException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      _hasKey = key != null && key.isNotEmpty;
+      // Fetch status + trains in parallel.
+      final results = await Future.wait<Object?>([
+        OdptLiveService.trainInfo(
+          key,
+          challengeKey: challengeKey,
+        ).then<Object?>((v) => v).catchError((Object e) => e),
+        OdptLiveService.trains(key)
+            .then<Object?>((v) => v)
+            .catchError((Object e) => e),
+      ]);
+      if (!mounted) return;
+      final infoResult = results[0];
+      final trainsResult = results[1];
+      setState(() {
+        if (infoResult is List<TrainInfo>) {
+          _info = infoResult;
+        } else {
+          _error = infoResult is IntegrationException
+              ? infoResult.message
+              : 'Could not load train status. Check your connection.';
+        }
+        if (trainsResult is List<LiveTrain>) {
+          _trains = trainsResult;
+        } else {
+          _trainsError = trainsResult is IntegrationException
+              ? trainsResult.message
+              : 'Could not load live trains.';
+        }
+        _fetchedAt = DateTime.now().toString().substring(0, 19);
+      });
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) {
+        setState(() => _error = 'Could not load live trains. Tap Retry.');
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -1877,46 +1891,79 @@ class _LiveState extends ConsumerState<OdptLiveTab> {
 
   @override
   Widget build(BuildContext context) {
-    final l = L10n(ref.watch(appStateProvider.select((a) => a.language)));
+    // Transport labels in English (user request).
+    final theme = Theme.of(context);
+    final filteredInfo = _info
+        .where((t) => _operatorFilter == 'All' || t.operator == _operatorFilter)
+        .toList();
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
-        Text(
-          l.tr(
-            'සජීවී දුම්රිය තොරතුරු (ODPT)',
-            'Live trains (ODPT)',
-            'リアルタイム電車情報（ODPT）',
-          ),
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
+        Text('Live trains (ODPT)', style: theme.textTheme.titleLarge),
+        const SizedBox(height: 4),
         Text(
           _hasKey
-              ? 'ඔබේ ODPT යතුර භාවිතා වේ (වැඩි operators).'
-              : 'යතුරක් නැතිව Toei (都営) මාර්ග පමණි. Tokyo Metro ආදිය සඳහා '
-                    'Settings → ඒකාබද්ධතා තුළ නොමිලේ ODPT යතුර එක් කරන්න.',
+              ? 'Using your ODPT key — more operators included.'
+              : 'Free keyless data: Toei lines only. Add a free ODPT key '
+                    'in Settings → Integrations for Tokyo Metro, JR East '
+                    'and more.',
         ),
-        const SizedBox(height: 8),
-        FilledButton.icon(
-          icon: const Icon(Icons.refresh),
-          label: Text(l.tr('සජීවී තොරතුරු ලබාගන්න', 'Fetch live', '最新情報を取得')),
-          onPressed: _loading ? null : _fetch,
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            FilledButton.icon(
+              icon: const Icon(Icons.refresh),
+              label: Text(_loading ? 'Loading…' : 'Refresh'),
+              onPressed: _loading ? null : _fetch,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                _fetchedAt == null
+                    ? 'Not loaded yet'
+                    : 'Last updated: $_fetchedAt',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          ],
         ),
-        if (_fetchedAt != null) Text('අවසන් යාවත්කාලීනය: $_fetchedAt'),
-        if (!_hasKey)
+        if (_loading) ...[
+          const SizedBox(height: 12),
+          const LinearProgressIndicator(),
+          const SizedBox(height: 8),
+          const Text('Loading live trains…'),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: 12),
           Card(
-            color: Theme.of(context).colorScheme.secondaryContainer,
+            color: theme.colorScheme.errorContainer,
+            child: ListTile(
+              leading: const Icon(Icons.error_outline),
+              title: const Text('Train status unavailable'),
+              subtitle: Text(_error!),
+              trailing: TextButton(
+                onPressed: _loading ? null : _fetch,
+                child: const Text('Retry'),
+              ),
+            ),
+          ),
+        ],
+        if (!_hasKey) ...[
+          const SizedBox(height: 12),
+          Card(
+            color: theme.colorScheme.secondaryContainer,
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Tokyo Metro, JR East ආදී සියලු operators සඳහා නොමිලේ '
-                    'ODPT යතුරක් එක් කරන්න: developer.odpt.org හි ලියාපදිංචි වී '
-                    'අයදුම් කරන්න (අනුමැතියට වැඩ කරන දින ~2ක්), ලැබෙන consumer '
-                    'key එක Settings → ඒකාබද්ධතා තුළ අලවන්න. එවිට මෙම ලැයිස්තුවට '
-                    'ස්වයංක්‍රීයව එම operators එකතු වේ.',
+                    'Want Tokyo Metro, JR East and all operators? Register '
+                    'free at developer.odpt.org, then paste your consumer '
+                    'key in Settings → Integrations. Approval takes about '
+                    '2 working days.',
                   ),
+                  const SizedBox(height: 8),
                   FilledButton(
                     onPressed: () => Navigator.push(
                       context,
@@ -1924,13 +1971,17 @@ class _LiveState extends ConsumerState<OdptLiveTab> {
                         builder: (_) => const IntegrationsScreen(),
                       ),
                     ),
-                    child: const Text('ODPT යතුර එක් කරන්න'),
+                    child: const Text('Add ODPT key'),
                   ),
                 ],
               ),
             ),
           ),
-        if (_info.isNotEmpty)
+        ],
+        if (_info.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text('Line status', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 6,
             children: [
@@ -1945,48 +1996,63 @@ class _LiveState extends ConsumerState<OdptLiveTab> {
                 ),
             ],
           ),
-        const SizedBox(height: 8),
-        if (_loading) const LinearProgressIndicator(),
-        if (_error != null) Text(_error!),
-        if (_fetchedAt != null &&
-            _info.isEmpty &&
-            _trains.isEmpty &&
-            _error == null)
-          Text(
-            l.tr(
-              'තොරතුරු ලැබුණේ නැත. පසුව නැවත උත්සාහ කරන්න.',
-              'No live information returned. Try again later.',
-              '情報が取得できませんでした。後でもう一度お試しください。',
+          const SizedBox(height: 8),
+          for (final info in filteredInfo)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.train),
+                title: Text('${info.operator} ${info.railway}'),
+                subtitle: Text('${info.textJa}\nUpdated: ${info.date}'),
+              ),
             ),
-          ),
-        for (final info in _info.where(
-          (t) => _operatorFilter == 'All' || t.operator == _operatorFilter,
-        ))
+        ],
+        const SizedBox(height: 16),
+        Text(
+          'Trains running now (${_trains.length})',
+          style: theme.textTheme.titleMedium,
+        ),
+        const SizedBox(height: 8),
+        if (_trainsError != null && _trains.isEmpty)
           Card(
             child: ListTile(
-              leading: const Icon(Icons.train),
-              title: Text('${info.operator} ${info.railway}'),
-              subtitle: Text('${info.textJa}\n${info.date}'),
+              leading: const Icon(Icons.train_outlined),
+              title: const Text('Live train list unavailable'),
+              subtitle: Text(_trainsError!),
+              trailing: TextButton(
+                onPressed: _loading ? null : _fetch,
+                child: const Text('Retry'),
+              ),
             ),
-          ),
-        if (_trains.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text(
-            'ධාවනය වන දුම්රිය Trains (${_trains.length})',
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
+          )
+        else if (!_loading && _trains.isEmpty && _fetchedAt != null)
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.train_outlined),
+              title: Text('No trains reported right now'),
+              subtitle: Text(
+                'The operator returned an empty list. Tap Refresh to try again.',
+              ),
+            ),
+          )
+        else
           for (final t in _trains.take(40))
             ListTile(
               dense: true,
               leading: const Icon(Icons.directions_railway),
-              title: Text('${t.railway}: ${t.fromStation} → ${t.toStation}'),
-              subtitle: Text('ප්‍රමාදය delay: ${t.delaySeconds}s · ${t.date}'),
+              title: Text(
+                '${t.railway}: ${t.fromStation}'
+                '${t.toStation.isEmpty ? '' : ' → ${t.toStation}'}',
+              ),
+              subtitle: Text(
+                t.delaySeconds > 0
+                    ? 'Delay: ${(t.delaySeconds / 60).ceil()} min · ${t.date}'
+                    : 'On time · ${t.date}',
+              ),
             ),
-        ],
         const SizedBox(height: 12),
         const Text(
-          'බස්: නැවතුම් සිතියමේ පෙන්වයි. Toei Bus සජීවී පිහිටීම් '
-          '(GTFS-Realtime) decode කිරීම ඊළඟ අදියරයි — බොරු පිහිටීම් නොපෙන්වයි.',
+          'Buses: stops are shown on the Map tab. Live Toei Bus positions '
+          '(GTFS-Realtime) are a next step — positions are never faked.',
           style: TextStyle(fontSize: 12),
         ),
       ],

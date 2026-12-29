@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'integrations.dart';
+import 'sinhala_ai.dart';
 
 /// AI fallback chain with automatic switching.
 ///
@@ -121,9 +122,28 @@ Future<AiChainResult> askWithFallback(
   AiChain chain,
   List<AiAttempt> attempts, {
   required Future<String> Function() onDevice,
+  bool requireSinhala = false,
 }) async {
   final result = await chain.ask(attempts);
-  if (result != null) return result;
+  if (result != null) {
+    if (requireSinhala && !isMostlySinhala(result.text)) {
+      // Provider answered in English despite Sinhala input: append a
+      // Sinhala on-device summary so the user always gets Sinhala.
+      var summary = '';
+      try {
+        summary = await onDevice().timeout(const Duration(seconds: 5));
+      } catch (_) {}
+      if (summary.trim().isNotEmpty) {
+        return AiChainResult(
+          '${result.text}\n\nසිංහලෙන් කෙටියෙන්:\n$summary',
+          result.providerId,
+          result.providerLabel,
+          result.triedProviders,
+        );
+      }
+    }
+    return result;
+  }
   var text = '';
   try {
     text = await onDevice().timeout(const Duration(seconds: 5));
