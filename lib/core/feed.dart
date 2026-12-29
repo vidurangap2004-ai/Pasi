@@ -58,7 +58,7 @@ List<ScoredCard> rankFeed(
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return [
       for (final c in sorted)
-        ScoredCard(c, 0, const ['කාලානුක්‍රමික Chronological']),
+        ScoredCard(c, 0, const ['Chronological order']),
     ];
   }
   final scored = <ScoredCard>[];
@@ -67,13 +67,13 @@ List<ScoredCard> rankFeed(
     final reasons = <String>[];
     if (topics.contains(card.topic)) {
       score += 30;
-      reasons.add('ඔබ තෝරාගත් මාතෘකාව: ${card.topic}');
+      reasons.add('Topic you picked: ${card.topic}');
     }
     final interest = interestProfile[card.topic] ?? 0;
     if (interest != 0) {
       score += interest * 5;
       reasons.add(
-        interest > 0 ? 'ඔබ කැමති වූ මාතෘකාවක්' : 'ඔබ අඩුවෙන් කැමති මාතෘකාවක්',
+        interest > 0 ? 'Topic you liked' : 'Topic you liked less',
       );
     }
     final ageHours = now.difference(card.createdAt).inMinutes / 60;
@@ -85,14 +85,14 @@ List<ScoredCard> rankFeed(
         ? 5.0
         : 0.0;
     score += recency;
-    if (recency >= 12) reasons.add('අලුත් තොරතුරක්');
+    if (recency >= 12) reasons.add('Fresh update');
     if (card.usefulness > 0) {
       score += card.usefulness * 4;
-      reasons.add('දැන් වැදගත් (due/useful)');
+      reasons.add('Useful right now');
     }
     if (dismissedTopics.contains(card.topic)) {
       score -= 50;
-      reasons.add('ඔබ ඉවත් කළ මාතෘකාවක්');
+      reasons.add('Topic you dismissed');
     }
     scored.add(ScoredCard(card, score, reasons));
   }

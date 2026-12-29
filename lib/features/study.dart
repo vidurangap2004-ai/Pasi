@@ -1,7 +1,9 @@
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
+
 import 'kana_keyboard.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/app_state.dart';
@@ -12,28 +14,481 @@ import 'dictionary_screen.dart' show DictionaryScreen;
 import 'extras.dart' show PomodoroScreen;
 import 'stroke_practice.dart' show StrokePractice;
 import 'study_data.dart';
+import 'grammar_lessons.dart';
 
-const levels = ['N5', 'N4', 'N3', 'N2', 'N1'];
+import 'package:video_player/video_player.dart';
+
+const levels = ['N5', 'N4'];
 
 class StudyScreen extends ConsumerWidget {
   const StudyScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final app = ref.watch(appStateProvider);
-    String tr(String si, String en, String ja) => app.l.tr(si, en, ja);
-    return TabbedModule(
-      tabs: [
-        (tr('ශබ්දකෝෂය', 'Dictionary', '辞書'), const DictionaryScreen()),
-        (tr('කනා', 'Kana', 'かな'), const _Kana()),
-        (tr('වචන', 'Vocab', '単語'), const _VocabList()),
-        (tr('ව්‍යාකරණ', 'Grammar', '文法'), const _GrammarList()),
-        (tr('කන්ජි', 'Kanji', '漢字'), const _KanjiList()),
-        ('Flashcards', const _Flashcards()),
-        (tr('ප්‍රශ්න', 'Quiz', 'クイズ'), const _Quiz()),
-        (tr('ප්‍රගතිය', 'Progress', '進捗'), const _Progress()),
-        (tr('Online සෙවීම', 'Online lookup', 'オンライン検索'), const OnlineLookup()),
-        (tr('ලිවීම', 'Writing', '書く練習'), const StrokePractice()),
-        (tr('අවධානය', 'Focus', '集中'), const PomodoroScreen()),
+    return Column(
+      children: [
+        const _StudyHero(),
+        Expanded(
+          child: TabbedModule(
+            tabs: [
+              ('Dictionary', const DictionaryScreen()),
+              ('Kana', const _Kana()),
+              ('Vocab', const _VocabList()),
+              ('Grammar', const _GrammarLessons()),
+              ('Adjectives', const _Adjectives()),
+              ('Kanji', const _KanjiList()),
+              ('Flashcards', const _Flashcards()),
+              ('Quiz', const _Quiz()),
+              ('Progress', const _Progress()),
+              ('Online lookup', const OnlineLookup()),
+              ('Writing', const StrokePractice()),
+              ('Focus', const PomodoroScreen()),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Calm rain-and-leaves animated hero for the education screen.
+/// Original CustomPainter animation (no copyrighted video/song).
+/// Pauses offstage (TickerMode) and respects reduce-motion.
+class _StudyHero extends ConsumerStatefulWidget {
+  const _StudyHero();
+  @override
+  ConsumerState<_StudyHero> createState() => _StudyHeroState();
+}
+
+class _StudyHeroState extends ConsumerState<_StudyHero>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 6),
+  );
+  bool _playing = true;
+  String _sound = 'off'; // off | rain | campfire | forest | calm
+  double _volume = 0.6;
+  VideoPlayerController? _player;
+
+  Future<void> _setSound(String sound) async {
+    setState(() => _sound = sound);
+    final old = _player;
+    _player = null;
+    await old?.pause();
+    await old?.dispose();
+    if (sound == 'off' || !mounted) return;
+    try {
+      final c = VideoPlayerController.asset('assets/sounds/$sound.wav');
+      _player = c;
+      await c.initialize();
+      await c.setLooping(true);
+      await c.setVolume(_volume);
+      if (mounted && _sound == sound) await c.play();
+    } catch (_) {
+      // Sound is optional; never crash study for audio.
+    }
+  }
+
+  @override
+  void dispose() {
+    _player?.pause();
+    _player?.dispose();
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceSetting = ref.watch(
+      appStateProvider.select((a) => a.settings['reduce_motion'] == 'true'),
+    );
+    final reduce = reduceSetting || MediaQuery.disableAnimationsOf(context);
+    final tickersOn = TickerMode.valuesOf(context).enabled;
+    if (_playing && !reduce && tickersOn) {
+      if (!_c.isAnimating) _c.repeat();
+    } else {
+      _c.stop();
+    }
+    if (!tickersOn) {
+      _player?.pause();
+    } else if (_sound != 'off' &&
+        _player != null &&
+        _player!.value.isInitialized &&
+        !_player!.value.isPlaying) {
+      _player!.play();
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          height: 118,
+          margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(28)),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              AnimatedBuilder(
+                animation: _c,
+                builder: (_, _) =>
+                    CustomPaint(painter: _RainPainter(_c.value, _sound)),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    const Text(
+                      'Japanese Study',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      'N5 · N4 grammar, words and adjectives',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.85),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                top: 8,
+                right: 8,
+                child: IconButton.filledTonal(
+                  tooltip: _playing ? 'Pause animation' : 'Play animation',
+                  onPressed: () => setState(() => _playing = !_playing),
+                  icon: Icon(
+                    _playing ? Icons.pause : Icons.play_arrow,
+                    size: 18,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        _soundBar(),
+      ],
+    );
+  }
+
+  Widget _soundBar() {
+    const options = [
+      ('off', 'Off', Icons.volume_off),
+      ('rain', 'Rain', Icons.water_drop),
+      ('campfire', 'Campfire', Icons.local_fire_department),
+      ('forest', 'Forest', Icons.forest),
+      ('calm', 'Calm music', Icons.music_note),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final (id, label, icon) in options)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        avatar: Icon(icon, size: 16),
+                        label: Text(
+                          label,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        selected: _sound == id,
+                        onSelected: (_) => _setSound(id),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (_sound != 'off') ...[
+            const Icon(Icons.volume_down, size: 18),
+            SizedBox(
+              width: 90,
+              child: Slider(
+                value: _volume,
+                onChanged: (v) {
+                  setState(() => _volume = v);
+                  _player?.setVolume(v);
+                },
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _RainPainter extends CustomPainter {
+  _RainPainter(this.t, [this.mode = 'rain']);
+  final double t;
+  final String mode;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sky = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFF1D3A4A), Color(0xFF2E5E4E), Color(0xFF7FB069)],
+      ).createShader(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, sky);
+    // Soft moon glow.
+    canvas.drawCircle(
+      Offset(size.width * 0.82, size.height * 0.28),
+      26,
+      Paint()..color = Colors.white.withValues(alpha: 0.25),
+    );
+    canvas.drawCircle(
+      Offset(size.width * 0.82, size.height * 0.28),
+      15,
+      Paint()..color = Colors.white.withValues(alpha: 0.8),
+    );
+    // Hills.
+    final hill = Paint()
+      ..color = const Color(0xFF16301A).withValues(alpha: 0.75);
+    final path = Path()
+      ..moveTo(0, size.height)
+      ..quadraticBezierTo(
+        size.width * 0.3,
+        size.height * 0.55,
+        size.width * 0.55,
+        size.height * 0.8,
+      )
+      ..quadraticBezierTo(
+        size.width * 0.8,
+        size.height * 0.6,
+        size.width,
+        size.height * 0.85,
+      )
+      ..lineTo(size.width, size.height)
+      ..close();
+    canvas.drawPath(path, hill);
+    if (mode == 'campfire') {
+      // Warm flickering glow + rising sparks.
+      final flicker = 0.75 + 0.25 * (t * 6.28).abs() % 1;
+      canvas.drawCircle(
+        Offset(size.width * 0.5, size.height * 0.95),
+        70 * flicker,
+        Paint()..color = const Color(0xFFFF8A3D).withValues(alpha: 0.35),
+      );
+      canvas.drawCircle(
+        Offset(size.width * 0.5, size.height * 0.98),
+        34 * flicker,
+        Paint()..color = const Color(0xFFFFC46B).withValues(alpha: 0.8),
+      );
+      final spark = Paint()..color = const Color(0xFFFFD28A);
+      for (var i = 0; i < 26; i++) {
+        final seed = (i * 41 % 100) / 100;
+        final x = size.width * (0.35 + seed * 0.3);
+        final y = size.height * (1 - ((seed + t * 0.5) % 1.0));
+        canvas.drawCircle(Offset(x, y), 1.8, spark);
+      }
+      return;
+    }
+    // Rain streaks (deterministic pseudo-random positions).
+    final rain = Paint()
+      ..color = Colors.white.withValues(alpha: 0.45)
+      ..strokeWidth = 1.4
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; mode == 'rain' && i < 60; i++) {
+      final seed = (i * 37 % 100) / 100;
+      final x = seed * size.width;
+      final speed = 0.6 + (i % 5) * 0.15;
+      final y = ((seed + t * speed) % 1.0) * (size.height + 20) - 10;
+      canvas.drawLine(Offset(x, y), Offset(x - 3, y + 12), rain);
+    }
+    // Drifting leaves.
+    final leaf = Paint()
+      ..color = const Color(0xFFB6F09C).withValues(alpha: 0.8);
+    for (var i = 0; i < 14; i++) {
+      final seed = (i * 53 % 100) / 100;
+      final x = ((seed + t * 0.08) % 1.0) * size.width;
+      final y =
+          ((seed * 0.7 + t * (0.12 + (i % 3) * 0.05)) % 1.0) * size.height;
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.rotate((t * 6.28) + i);
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset.zero, width: 9, height: 5),
+        leaf,
+      );
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RainPainter old) => old.t != t || old.mode != mode;
+}
+
+class _GrammarLessons extends StatefulWidget {
+  const _GrammarLessons();
+  @override
+  State<_GrammarLessons> createState() => _GrammarLessonsState();
+}
+
+class _GrammarLessonsState extends State<_GrammarLessons> {
+  String? _level = 'N5';
+  final Map<String, int> _answers = {};
+  @override
+  Widget build(BuildContext context) {
+    final items = grammarLessons
+        .where((g) => _level == null || g.level == _level)
+        .toList();
+    return Column(
+      children: [
+        _notice(
+          context,
+          'Original N5/N4 core grammar lessons written for MyLife OS '
+          '(standard beginner order, not copied textbook text, not a complete official JLPT list).',
+        ),
+        _LevelFilter(_level, (v) => setState(() => _level = v)),
+        Expanded(
+          child: ListView.builder(
+            itemCount: items.length,
+            itemBuilder: (context, i) {
+              final g = items[i];
+              final picked = _answers[g.id];
+              return Card(
+                margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                child: ExpansionTile(
+                  title: Text('${i + 1}. ${g.title}'),
+                  subtitle: Text('${g.pattern} · ${g.level}'),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${g.meaningEn} · ${g.meaningSi}'),
+                          const SizedBox(height: 6),
+                          Text('Formation: ${g.formation}'),
+                          const SizedBox(height: 8),
+                          Text(
+                            g.exampleJp,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(g.exampleRomaji),
+                          Text('${g.exampleEn} · ${g.exampleSi}'),
+                          const Divider(height: 24),
+                          Text(
+                            'Quiz: ${g.quizQuestion}',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              for (var o = 0; o < g.quizOptions.length; o++)
+                                ChoiceChip(
+                                  label: Text(g.quizOptions[o]),
+                                  selected: picked == o,
+                                  onSelected: (_) =>
+                                      setState(() => _answers[g.id] = o),
+                                ),
+                            ],
+                          ),
+                          if (picked != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                picked == g.quizAnswer
+                                    ? 'Correct ✓'
+                                    : 'Answer: ${g.quizOptions[g.quizAnswer]}',
+                                style: TextStyle(
+                                  color: picked == g.quizAnswer
+                                      ? Colors.green
+                                      : Colors.red,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Adjectives extends StatefulWidget {
+  const _Adjectives();
+  @override
+  State<_Adjectives> createState() => _AdjectivesState();
+}
+
+class _AdjectivesState extends State<_Adjectives> {
+  String? _level;
+  @override
+  Widget build(BuildContext context) {
+    final items = vocabData
+        .where(
+          (v) =>
+              v.type.contains('adjective') &&
+              (_level == null || v.level == _level),
+        )
+        .toList();
+    return Column(
+      children: [
+        _notice(
+          context,
+          'Keiyoushi (adjectives): i-adjectives end in い, na-adjectives take な before a noun. '
+          'Tap one to see all forms.',
+        ),
+        _LevelFilter(_level, (v) => setState(() => _level = v)),
+        Expanded(
+          child: ListView.builder(
+            itemCount: items.length,
+            itemBuilder: (context, i) {
+              final v = items[i];
+              final type = v.type.startsWith('na')
+                  ? AdjType.naAdj
+                  : AdjType.iAdj;
+              String f(AdjForm form) => conjugateAdj(v.reading, type, form);
+              return Card(
+                margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                child: ExpansionTile(
+                  title: Text('${v.word} (${v.reading})'),
+                  subtitle: Text('${v.si} · ${v.en} · ${v.type} · ${v.level}'),
+                  children: [
+                    ListTile(
+                      title: Text(
+                        'Present: ${f(AdjForm.present)}\n'
+                        'Negative: ${f(AdjForm.negative)}\n'
+                        'Past: ${f(AdjForm.past)}\n'
+                        'Past negative: ${f(AdjForm.pastNegative)}\n'
+                        'Te-form: ${f(AdjForm.te)}\n'
+                        'Adverbial: ${f(AdjForm.adverbial)}\n'
+                        'Example: ${v.example}',
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
       ],
     );
   }
@@ -179,6 +634,7 @@ class _VocabState extends State<_VocabList> {
     _searchCtrl.dispose();
     super.dispose();
   }
+
   @override
   Widget build(BuildContext context) {
     final items = vocabData
@@ -248,58 +704,6 @@ class _VocabState extends State<_VocabList> {
                           ListTile(
                             title: Text(
                               'Romaji: ${v.romaji}\nType: ${v.type}\nExample: ${v.example}',
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-        ),
-      ],
-    );
-  }
-}
-
-class _GrammarList extends StatefulWidget {
-  const _GrammarList();
-  @override
-  State<_GrammarList> createState() => _GrammarState();
-}
-
-class _GrammarState extends State<_GrammarList> {
-  String? _level;
-  @override
-  Widget build(BuildContext context) {
-    final items = grammarData
-        .where((g) => _level == null || g.level == _level)
-        .toList();
-    return Column(
-      children: [
-        _LevelFilter(_level, (v) => setState(() => _level = v)),
-        Expanded(
-          child: items.isEmpty
-              ? _empty(
-                  context,
-                  'මෙම මට්ටමේ ව්‍යාකරණ නැත. No grammar at this level yet.',
-                )
-              : ListView.builder(
-                  itemCount: items.length,
-                  itemBuilder: (context, i) {
-                    final g = items[i];
-                    return Card(
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
-                      ),
-                      child: ExpansionTile(
-                        title: Text(g.pattern),
-                        subtitle: Text('${g.si} · ${g.level}'),
-                        children: [
-                          ListTile(
-                            title: Text(
-                              'English: ${g.en}\nFormation: ${g.formation}\nUsage: ${g.usage}\n'
-                              'Example: ${g.example}\nCommon mistake / පොදු වැරැද්ද: ${g.mistake}',
                             ),
                           ),
                         ],

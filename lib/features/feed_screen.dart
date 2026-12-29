@@ -96,17 +96,22 @@ class _FeedState extends ConsumerState<FeedScreen> {
         action: 'study',
       ),
     ];
-    final insights = smartInsights(
-      transactions: d['tx']!,
-      budgets: d['budgets']!,
-      bills: d['bills']!,
-      documents: d['docs']!,
-      studyProgress: d['progress']!,
-      habits: d['habits']!,
-      shifts: d['shifts']!,
-      routes: d['routes']!,
-      currency: app.currency,
-    );
+    var insights = const <SmartInsight>[];
+    try {
+      insights = smartInsights(
+        transactions: d['tx']!,
+        budgets: d['budgets']!,
+        bills: d['bills']!,
+        documents: d['docs']!,
+        studyProgress: d['progress']!,
+        habits: d['habits']!,
+        shifts: d['shifts']!,
+        routes: d['routes']!,
+        currency: app.currency,
+      );
+    } catch (_) {
+      insights = const [];
+    }
     for (var i = 0; i < insights.length; i++) {
       final insight = insights[i];
       cards.add(
@@ -135,11 +140,17 @@ class _FeedState extends ConsumerState<FeedScreen> {
         ),
       );
     }
-    final month = summarizeFinance(
-      d['tx']!,
-      from: monthStart(now),
-      to: monthEnd(now),
-    );
+    var monthIncome = 0.0, monthExpense = 0.0, monthBalance = 0.0;
+    try {
+      final month = summarizeFinance(
+        d['tx']!,
+        from: monthStart(now),
+        to: monthEnd(now),
+      );
+      monthIncome = month.income;
+      monthExpense = month.expense;
+      monthBalance = month.balance;
+    } catch (_) {}
     cards.add(
       FeedCard(
         id: 'digest:${now.year}-${now.month}-${now.day}',
@@ -148,9 +159,9 @@ class _FeedState extends ConsumerState<FeedScreen> {
         icon: '📰',
         title: app.l.tr('දෛනික සාරාංශය', 'Daily digest', '今日のまとめ'),
         body:
-            'මෙම මාසය: ආදායම ${formatMoney(month.income, app.currency)}, '
-            'වියදම ${formatMoney(month.expense, app.currency)}, '
-            'ශේෂය ${formatMoney(month.balance, app.currency)}',
+            'This month: income ${formatMoney(monthIncome, app.currency)}, '
+            'expense ${formatMoney(monthExpense, app.currency)}, '
+            'balance ${formatMoney(monthBalance, app.currency)}',
         createdAt: now,
         usefulness: 6,
         action: 'finance',
@@ -224,8 +235,18 @@ class _FeedState extends ConsumerState<FeedScreen> {
           padding: const EdgeInsets.all(12),
           children: [
             ListTile(
-              leading: const CircleAvatar(radius: 26, backgroundColor: Color(0xFFB6F09C), child: Icon(Icons.dynamic_feed, color: Color(0xFF142B0E))),
-              title: Text(app.l.t('feed')),
+              leading: const CircleAvatar(
+                radius: 26,
+                backgroundColor: Color(0xFFB6F09C),
+                child: Icon(Icons.dynamic_feed, color: Color(0xFF142B0E)),
+              ),
+              title: Text(
+                app.l.t('feed'),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
               subtitle: Text(
                 app.l.tr(
                   'විනිවිද පෙනෙන algorithm එකක් — profile එක දුරකථනයේ පමණි.',
@@ -257,26 +278,39 @@ class _FeedState extends ConsumerState<FeedScreen> {
                   ),
               ],
             ),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(app.l.tr('ස්මාර්ට්', 'Smart', 'スマート')),
-                Switch(
-                  value: app.settings['feed_chronological'] != 'true',
-                  onChanged: (v) =>
-                      app.setSetting('feed_chronological', '${!v}'),
-                ),
-                Text(app.l.tr('කාලානුක්‍රමික', 'Chronological', '時系列')),
-                TextButton(
-                  onPressed: () async {
-                    await app.setSetting('feed_profile', '{}');
-                    await app.setSetting('feed_dismissed', '');
-                  },
-                  child: Text(
-                    app.l.tr('Profile reset', 'Reset profile', 'プロフィールをリセット'),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SegmentedButton<bool>(
+                      showSelectedIcon: false,
+                      style: const ButtonStyle(
+                        textStyle: WidgetStatePropertyAll(
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      segments: const [
+                        ButtonSegment(value: true, label: Text('Smart')),
+                        ButtonSegment(
+                          value: false,
+                          label: Text('Chronological'),
+                        ),
+                      ],
+                      selected: {app.settings['feed_chronological'] != 'true'},
+                      onSelectionChanged: (v) =>
+                          app.setSetting('feed_chronological', '${!v.first}'),
+                    ),
                   ),
-                ),
-              ],
+                  TextButton(
+                    onPressed: () async {
+                      await app.setSetting('feed_profile', '{}');
+                      await app.setSetting('feed_dismissed', '');
+                    },
+                    child: const Text('Reset', style: TextStyle(fontSize: 13)),
+                  ),
+                ],
+              ),
             ),
             const Divider(),
             if (ranked.isEmpty)
@@ -292,89 +326,118 @@ class _FeedState extends ConsumerState<FeedScreen> {
                 ),
               ),
             for (final scored in ranked)
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${scored.card.icon} ${scored.card.title}',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(scored.card.body),
-                      const SizedBox(height: 6),
-                      Text(
-                        'ඇයි මේක පෙන්වන්නේ? ${scored.reasons.join(' · ')}',
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                      Row(
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.favorite_border),
-                            tooltip: 'කැමතියි Like',
-                            onPressed: () => _feedback(app, scored.card, 1),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.bookmark_border),
-                            tooltip: app.l.t('save'),
-                            onPressed: _saving.contains(scored.card.id)
-                                ? null
-                                : () async {
-                                    if (app.db == null) return;
-                                    setState(() => _saving.add(scored.card.id));
-                                    try {
-                                      await _feedback(app, scored.card, 1);
-                                      await app.db!.insert('library_items', {
-                                        'title': scored.card.title,
-                                        'category': 'Feed',
-                                        'note': scored.card.body,
-                                        'extra': '{}',
-                                      });
-                                      app.bump();
-                                      if (context.mounted) {
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  app.l.tr(
-                                                    'සුරකින ලදී',
-                                                    'Saved',
-                                                    '保存しました',
-                                                  ),
-                                                ),
-                                              ),
-                                            );
-                                      }
-                                    } catch (_) {
-                                    } finally {
-                                      if (mounted) {
-                                        setState(
-                                          () => _saving.remove(scored.card.id),
-                                        );
-                                      }
-                                    }
-                                  },
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.visibility_off),
-                            tooltip: 'කැමති නැත Not interested',
-                            onPressed: () => _feedback(app, scored.card, -2),
-                          ),
-                          const Spacer(),
-                          if (scored.card.action != null)
-                            TextButton(
-                              onPressed: () => widget.goTo(
-                                scored.card.action == 'study' ? 3 : 2,
+              Builder(
+                builder: (context) {
+                  try {
+                    return Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${scored.card.icon} ${scored.card.title}',
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
                               ),
-                              child: Text(app.l.tr('අරින්න', 'Open', '開く')),
                             ),
-                        ],
+                            const SizedBox(height: 6),
+                            Text(
+                              scored.card.body,
+                              style: const TextStyle(fontSize: 14, height: 1.4),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Why am I seeing this? ${scored.reasons.join(' · ')}',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            Row(
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.favorite_border),
+                                  tooltip: 'කැමතියි Like',
+                                  onPressed: () =>
+                                      _feedback(app, scored.card, 1),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.bookmark_border),
+                                  tooltip: app.l.t('save'),
+                                  onPressed: _saving.contains(scored.card.id)
+                                      ? null
+                                      : () async {
+                                          if (app.db == null) return;
+                                          setState(
+                                            () => _saving.add(scored.card.id),
+                                          );
+                                          try {
+                                            await _feedback(
+                                              app,
+                                              scored.card,
+                                              1,
+                                            );
+                                            await app.db!.insert(
+                                              'library_items',
+                                              {
+                                                'title': scored.card.title,
+                                                'category': 'Feed',
+                                                'note': scored.card.body,
+                                                'extra': '{}',
+                                              },
+                                            );
+                                            app.bump();
+                                            if (context.mounted) {
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(
+                                                        app.l.tr(
+                                                          'සුරකින ලදී',
+                                                          'Saved',
+                                                          '保存しました',
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  );
+                                            }
+                                          } catch (_) {
+                                          } finally {
+                                            if (mounted) {
+                                              setState(
+                                                () => _saving.remove(
+                                                  scored.card.id,
+                                                ),
+                                              );
+                                            }
+                                          }
+                                        },
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.visibility_off),
+                                  tooltip: 'කැමති නැත Not interested',
+                                  onPressed: () =>
+                                      _feedback(app, scored.card, -2),
+                                ),
+                                const Spacer(),
+                                if (scored.card.action != null)
+                                  TextButton(
+                                    onPressed: () => widget.goTo(
+                                      scored.card.action == 'study' ? 3 : 2,
+                                    ),
+                                    child: Text(
+                                      app.l.tr('අරින්න', 'Open', '開く'),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
-                    ],
-                  ),
-                ),
+                    );
+                  } catch (_) {
+                    return const SizedBox.shrink();
+                  }
+                },
               ),
           ],
         );
