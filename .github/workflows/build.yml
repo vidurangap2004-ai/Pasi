@@ -17,7 +17,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: '3.44.x'
+          flutter-version: '3.50.x'
       - name: Generate the Android project
         run: |
           flutter create --platforms=android --org com.mylifeos --project-name mylife_os .
