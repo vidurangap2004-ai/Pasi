@@ -44,29 +44,34 @@ void main() {
 
 Widget recoverableErrorWidget(FlutterErrorDetails details) => Material(
     color: const Color(0xFF0B0F0B),
-    child: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.warning_amber,
-              size: 48,
-              color: Color(0xFFB6F09C),
+    // Full-width always: an error inside a Row/PageView/grid cell must
+    // never render as a narrow squeezed column (user screenshot).
+    child: SizedBox.expand(
+      child: LayoutBuilder(
+        builder: (context, c) => SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minWidth: c.maxWidth.isFinite ? c.maxWidth : 320,
+              minHeight: c.maxHeight.isFinite ? c.maxHeight : 0,
             ),
-            const SizedBox(height: 16),
-            const Text(
-              'Something went wrong. Your data is safe.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white, fontSize: 17),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.warning_amber, size: 48, color: Color(0xFFB6F09C)),
+                    const SizedBox(height: 16),
+                    const Text('Something went wrong. Your data is safe.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.white, fontSize: 17)),
+                    const SizedBox(height: 20),
+                    FilledButton(onPressed: () => shellReset.value++, child: const Text('Retry')),
+                  ],
+                ),
+              ),
             ),
-            const SizedBox(height: 20),
-            FilledButton(
-              onPressed: () => shellReset.value++,
-              child: const Text('Retry'),
-            ),
-          ],
+          ),
         ),
       ),
     ),
@@ -698,7 +703,10 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
     final target = (i == -1 || (i >= 0 && i < modules.length)) ? i : 0;
     if (mounted && target != _index) {
       setState(() {
-        if (record) _history.add(_index);
+        if (record && (_history.isEmpty || _history.last != _index)) {
+          _history.add(_index);
+          if (_history.length > 50) _history.removeAt(0);
+        }
         _index = target;
         _visited.add(target);
       });
@@ -716,6 +724,9 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       return;
     }
     HapticFeedback.selectionClick();
+    while (_history.isNotEmpty && _history.last == _index) {
+      _history.removeLast();
+    }
     if (_history.isNotEmpty) {
       var target = _history.removeLast();
       // Never land on an invalid module index (would crash the Shell

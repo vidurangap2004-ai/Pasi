@@ -201,26 +201,46 @@ class _State extends ConsumerState<GenericModuleScreen> {
       _future = db.list(widget.config.table);
     }
     return Scaffold(
-      body: Column(
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onDoubleTap: () => _edit(context, app, null),
+        child: Column(
         children: [
           if (widget.config.notice != null)
-            Card(
+            Flexible(
+              flex: 0,
+              child: SingleChildScrollView(
+                child: Card(
               margin: const EdgeInsets.all(12),
               color: Theme.of(context).colorScheme.secondaryContainer,
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Text(widget.config.notice!),
               ),
+                ),
+              ),
             ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-            child: TextField(
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search),
-                hintText: app.l.t('search'),
-                border: const OutlineInputBorder(),
-              ),
-              onChanged: (v) => setState(() => _query = v.toLowerCase()),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.search),
+                      hintText: app.l.t('search'),
+                      border: const OutlineInputBorder(),
+                    ),
+                    onChanged: (v) => setState(() => _query = v.toLowerCase()),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: () => _edit(context, app, null),
+                  icon: const Icon(Icons.add),
+                  label: Text(app.l.t('add')),
+                ),
+              ],
             ),
           ),
           if (widget.config.categories.isNotEmpty)
@@ -282,7 +302,9 @@ class _State extends ConsumerState<GenericModuleScreen> {
                 }
                 if (rows.isEmpty) {
                   return Center(
-                    child: Column(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
@@ -298,7 +320,10 @@ class _State extends ConsumerState<GenericModuleScreen> {
                           icon: const Icon(Icons.add),
                           label: Text(app.l.t('add')),
                         ),
+                        const SizedBox(height: 8),
+                        const Text('Tip: double-tap anywhere to add.'),
                       ],
+                      ),
                     ),
                   );
                 }
@@ -401,6 +426,7 @@ class _State extends ConsumerState<GenericModuleScreen> {
             ),
           ),
         ],
+        ),
       ),
       floatingActionButton: FloatingActionButton.extended(
         heroTag: null,
@@ -650,10 +676,27 @@ class _State extends ConsumerState<GenericModuleScreen> {
     disposeAll();
     try {
       final existingId = existing?['id'];
+      final int savedId;
       if (existing == null || existingId is! int) {
-        await app.db!.insert(widget.config.table, row);
+        savedId = await app.db!.insert(widget.config.table, row);
       } else {
+        savedId = existingId;
         await app.db!.update(widget.config.table, existingId, row);
+      }
+      // Verify the row really exists before claiming success.
+      final check = await app.db!.list(
+        widget.config.table,
+        where: 'id = ?',
+        args: [savedId],
+      );
+      if (check.isEmpty) {
+        throw StateError('Save could not be verified. Please try again.');
+      }
+      if (mounted) {
+        setState(() {
+          _future = app.db!.list(widget.config.table);
+          _loadedRevision = app.revision + 1;
+        });
       }
       app.bump();
       if (context.mounted) showSavedSnack(context, app);

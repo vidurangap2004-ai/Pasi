@@ -4,6 +4,9 @@
 /// later using the JSON format documented in docs/API_INTEGRATIONS.md.
 library;
 
+import 'study_adj_verb_data.dart';
+import 'study_vocab_extra.dart';
+
 class Kana {
   const Kana(this.hiragana, this.katakana, this.romaji);
   final String hiragana, katakana, romaji;
@@ -97,7 +100,7 @@ class Vocab {
   final String word, reading, romaji, si, en, type, example, level;
 }
 
-const vocabData = <Vocab>[
+const _coreVocab = <Vocab>[
   Vocab('水', 'みず', 'mizu', 'වතුර', 'water', 'noun', '水をください。', 'N5'),
   Vocab(
     'ご飯',
@@ -566,6 +569,21 @@ const vocabData = <Vocab>[
     'N4',
   ),
 ];
+
+/// Full N5+N4 core vocabulary: original core + adjectives/verbs +
+/// nouns/adverbs/etc, de-duplicated by word+reading (core wins).
+final vocabData = () {
+  final seen = <String>{};
+  final out = <Vocab>[];
+  void add(Vocab v) {
+    if (seen.add('${v.word}|${v.reading}')) out.add(v);
+  }
+  _coreVocab.forEach(add);
+  for (final t in [...adjVerbData, ...vocabExtraData]) {
+    add(Vocab(t.$1, t.$2, t.$3, t.$4, t.$5, t.$6, t.$7, t.$8));
+  }
+  return out;
+}();
 
 class GrammarPoint {
   const GrammarPoint(

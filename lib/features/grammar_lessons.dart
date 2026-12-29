@@ -5,6 +5,8 @@
 /// official JLPT list; levels are common study groupings.
 library;
 
+import 'grammar_extra.dart';
+
 class GrammarLesson {
   const GrammarLesson({
     required this.id,
@@ -947,3 +949,64 @@ String? teForm(String verb) {
     _ => null,
   };
 }
+
+/// Verb conjugation from hiragana reading (dictionary form).
+typedef VerbForms = ({String group, String masu, String te, String nai, String ta, String potential});
+
+const _godanRuExceptions = {
+  'かえる','はいる','はしる','しる','きる','いる','かぎる','ける','すべる','しゃべる','にぎる','ねる','まいる','あせる','いじる','うらぎる','おちいる','かじる','くさる','さえぎる','ちぎる','なじる','ねじる','ひねる','ひるがえる','ふける','まじる','よみがえる',
+};
+
+VerbForms conjugateVerb(String reading) {
+  final r = reading.trim();
+  if (r == 'する' || r.endsWith('する')) {
+    final stem = r.substring(0, r.length - 2);
+    return (group: 'Irregular (する)', masu: '$stemします', te: '$stemして', nai: '$stemしない', ta: '$stemした', potential: '$stemできる');
+  }
+  if (r == 'くる') {
+    return (group: 'Irregular (来る)', masu: 'きます', te: 'きて', nai: 'こない', ta: 'きた', potential: 'こられる');
+  }
+  if (r.length >= 2 && r.endsWith('る') && !_godanRuExceptions.contains(r)) {
+    final prev = r[r.length - 2];
+    const iRow = 'いきしちにひみりぎじぢびぴ';
+    const eRow = 'えけせてねへめれげぜでべぺ';
+    if (iRow.contains(prev) || eRow.contains(prev)) {
+      final stem = r.substring(0, r.length - 1);
+      return (group: 'Group 2 (ru-verb)', masu: '$stemます', te: '$stemて', nai: '$stemない', ta: '$stemた', potential: '$stemられる');
+    }
+  }
+  // Group 1 godan
+  final last = r.isEmpty ? '' : r[r.length - 1];
+  final stem = r.isEmpty ? r : r.substring(0, r.length - 1);
+  const iMap = {'う':'い','く':'き','ぐ':'ぎ','す':'し','つ':'ち','ぬ':'に','ぶ':'び','む':'み','る':'り'};
+  const aMap = {'う':'わ','く':'か','ぐ':'が','す':'さ','つ':'た','ぬ':'な','ぶ':'ば','む':'ま','る':'ら'};
+  const eMap = {'う':'え','く':'け','ぐ':'げ','す':'せ','つ':'て','ぬ':'ね','ぶ':'べ','む':'め','る':'れ'};
+  String te;
+  if (r == 'いく') {
+    te = 'いって';
+  } else if ('うつる'.contains(last)) {
+    te = '$stemって';
+  } else if ('むぶぬ'.contains(last)) {
+    te = '$stemんで';
+  } else if (last == 'く') {
+    te = '$stemいて';
+  } else if (last == 'ぐ') {
+    te = '$stemいで';
+  } else if (last == 'す') {
+    te = '$stemして';
+  } else {
+    te = '$rて';
+  }
+  final ta = te.endsWith('て') ? '${te.substring(0, te.length - 1)}た' : '${te.substring(0, te.length - 1)}だ';
+  return (
+    group: 'Group 1 (u-verb)',
+    masu: '$stem${iMap[last] ?? ''}ます',
+    te: te,
+    nai: '$stem${aMap[last] ?? ''}ない',
+    ta: ta,
+    potential: '$stem${eMap[last] ?? ''}る',
+  );
+}
+
+/// All lessons: core + expansion.
+final allGrammarLessons = <GrammarLesson>[...grammarLessons, ...grammarExtraLessons];

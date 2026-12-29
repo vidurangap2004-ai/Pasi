@@ -28,7 +28,12 @@ class StudyScreen extends StatefulWidget {
 
 class _StudyScreenState extends State<StudyScreen> {
   int _tab = 0;
+  String _level = 'N5';
   void _go(int i) => setState(() => _tab = i);
+  void _goLevel(int i, String level) => setState(() {
+    _tab = i;
+    _level = level;
+  });
   @override
   Widget build(BuildContext context) {
     // Tab indexes: 0 Home, 1 Dictionary, 2 Kana, 3 Vocab, 4 Grammar,
@@ -42,16 +47,16 @@ class _StudyScreenState extends State<StudyScreen> {
             key: ValueKey(_tab),
             initialIndex: _tab,
             tabs: [
-              ('Home', _StudyHome(onGo: _go)),
+              ('Home', _StudyHome(onGo: _go, onGoLevel: _goLevel)),
               ('Dictionary', const DictionaryScreen()),
               ('Kana', const _Kana()),
-              ('Vocab', const _VocabList()),
-              ('Grammar', const _GrammarLessons()),
-              ('Adjectives', const _Adjectives()),
-              ('Verbs', const _Verbs()),
-              ('Kanji', const _KanjiList()),
-              ('Flashcards', const _Flashcards()),
-              ('Quiz', const _Quiz()),
+              ('Vocab', _VocabList(key: ValueKey('vocab-$_level'), initialLevel: _level)),
+              ('Grammar', _GrammarLessons(key: ValueKey('grammar-$_level'), initialLevel: _level)),
+              ('Adjectives', _Adjectives(key: ValueKey('adj-$_level'), initialLevel: _level)),
+              ('Verbs', _Verbs(key: ValueKey('verbs-$_level'), initialLevel: _level)),
+              ('Kanji', _KanjiList(key: ValueKey('kanji-$_level'), initialLevel: _level)),
+              ('Flashcards', _Flashcards(key: ValueKey('flash-$_level'), initialLevel: _level)),
+              ('Quiz', _Quiz(key: ValueKey('quiz-$_level'), initialLevel: _level)),
               ('Progress', const _Progress()),
               ('Online lookup', const OnlineLookup()),
               ('Writing', const StrokePractice()),
@@ -67,12 +72,13 @@ class _StudyScreenState extends State<StudyScreen> {
 /// Study home like the reference: hero photo, progress ring, colourful
 /// tiles, quick study and recent lessons. All data is real local data.
 class _StudyHome extends ConsumerWidget {
-  const _StudyHome({required this.onGo});
+  const _StudyHome({required this.onGo, required this.onGoLevel});
   final void Function(int) onGo;
+  final void Function(int, String) onGoLevel;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final app = ref.watch(appStateProvider);
-    final total = grammarLessons.length + vocabData.length + kanjiData.length;
+    final total = allGrammarLessons.length + vocabData.length + kanjiData.length;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
@@ -184,7 +190,7 @@ class _StudyHome extends ConsumerWidget {
                         ),
                       ),
                       Text(
-                        'N5 → N4 · ${grammarLessons.length} grammar lessons · '
+                        'N5 → N4 · ${allGrammarLessons.length} grammar lessons · '
                         '${kanjiData.length} kanji · ${vocabData.length} words',
                         style: const TextStyle(fontSize: 12),
                       ),
@@ -219,9 +225,9 @@ class _StudyHome extends ConsumerWidget {
         const SizedBox(height: 8),
         Row(
           children: [
-            _quick(context, 'JLPT N5', 'Basic Level', 4),
-            _quick(context, 'JLPT N4', 'Intermediate', 4),
-            _quick(context, 'JLPT N3', 'Coming soon', null),
+            _quick(context, 'JLPT N5', 'Basic Level', 4, 'N5'),
+            _quick(context, 'JLPT N4', 'Intermediate', 4, 'N4'),
+            _quick(context, 'JLPT N3', 'Coming soon', null, null),
           ],
         ),
         const SizedBox(height: 18),
@@ -230,7 +236,7 @@ class _StudyHome extends ConsumerWidget {
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 8),
-        for (final g in grammarLessons.take(5))
+        for (final g in allGrammarLessons.take(5))
           Card(
             child: ListTile(
               leading: const CircleAvatar(child: Icon(Icons.menu_book)),
@@ -323,6 +329,7 @@ class _StudyHome extends ConsumerWidget {
     String title,
     String sub,
     int? tab,
+    String? level,
   ) {
     return Expanded(
       child: Padding(
@@ -330,7 +337,7 @@ class _StudyHome extends ConsumerWidget {
         child: Card(
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
-            onTap: tab == null ? null : () => onGo(tab),
+            onTap: tab == null ? null : () => level == null ? onGo(tab) : onGoLevel(tab, level),
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
@@ -352,52 +359,54 @@ class _StudyHome extends ConsumerWidget {
   }
 }
 
-/// Verb conjugation lessons + tables (groups, masu/te/nai/ta/potential).
-class _Verbs extends StatelessWidget {
-  const _Verbs();
-  static const _rows = [
-    ('書く kaku (Group 1)', '書きます', '書いて', '書かない', '書いた', '書ける'),
-    ('飲む nomu (Group 1)', '飲みます', '飲んで', '飲まない', '飲んだ', '飲める'),
-    ('話す hanasu (Group 1)', '話します', '話して', '話さない', '話した', '話せる'),
-    ('行く iku (exception)', '行きます', '行って', '行かない', '行った', '行ける'),
-    ('食べる taberu (Group 2)', '食べます', '食べて', '食べない', '食べた', '食べられる'),
-    ('見る miru (Group 2)', '見ます', '見て', '見ない', '見た', '見られる'),
-    ('する suru (irregular)', 'します', 'して', 'しない', 'した', 'できる'),
-    ('来る kuru (irregular)', '来ます', '来て', '来ない', '来た', '来られる'),
-  ];
+/// All N5/N4 verbs from vocabData, level-filtered, with conjugation.
+class _Verbs extends StatefulWidget {
+  const _Verbs({super.key, this.initialLevel = 'N5'});
+  final String initialLevel;
+  @override
+  State<_Verbs> createState() => _VerbsState();
+}
+
+class _VerbsState extends State<_Verbs> {
+  late String? _level = widget.initialLevel;
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(12),
+    final items = vocabData
+        .where((v) => v.type == 'verb' && (_level == null || v.level == _level))
+        .toList();
+    final n5 = vocabData.where((v) => v.type == 'verb' && v.level == 'N5').length;
+    final n4 = vocabData.where((v) => v.type == 'verb' && v.level == 'N4').length;
+    return Column(
       children: [
-        _notice(
-          context,
-          'Verb groups: Group 1 (u-verbs) change the last sound; '
-          'Group 2 (ru-verbs) drop る; する and 来る are irregular. '
-          'Te-form rules: う・つ・る→って, む・ぶ・ぬ→んで, く→いて, '
-          'ぐ→いで, す→して. Exception: 行く→行って.',
-        ),
-        for (final r in _rows)
-          Card(
-            child: ExpansionTile(
-              title: Text(r.$1),
-              subtitle: Text('ます: ${r.$2} · て: ${r.$3}'),
-              children: [
-                ListTile(
-                  title: Text(
-                    'Polite (masu): ${r.$2}\nTe-form: ${r.$3}\n'
-                    'Negative (nai): ${r.$4}\nPast (ta): ${r.$5}\n'
-                    'Potential (can): ${r.$6}',
-                  ),
+        _notice(context,
+            'Verbs: N5 $n5 + N4 $n4 = ${n5 + n4} (commonly-cited core sets; JLPT publishes no official list). '
+            'Group 1 (u-verbs) change the last sound; Group 2 (ru-verbs) drop る; する/来る irregular. '
+            'Te-form: う・つ・る→って, む・ぶ・ぬ→んで, く→いて, ぐ→いで, す→して. Exception: 行く→行って.'),
+        _LevelFilter(_level, (v) => setState(() => _level = v)),
+        Expanded(
+          child: ListView.builder(
+            itemCount: items.length,
+            itemBuilder: (context, i) {
+              final v = items[i];
+              final f = conjugateVerb(v.reading);
+              return Card(
+                margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                child: ExpansionTile(
+                  title: Text('${v.word} (${v.reading} · ${v.romaji})'),
+                  subtitle: Text('${v.si} · ${v.en} · ${v.level} · ${f.group}'),
+                  children: [
+                    ListTile(
+                      title: Text(
+                        'Polite (masu): ${f.masu}\nTe-form: ${f.te}\n'
+                        'Negative (nai): ${f.nai}\nPast (ta): ${f.ta}\n'
+                        'Potential (can): ${f.potential}\nExample: ${v.example}',
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
-        _notice(
-          context,
-          'Keiyoushi reminder: i-adjectives 高い→高くない→高かった; '
-          'na-adjectives 静か→静かじゃない→静かだった. '
-          'Full adjective tables are in the Adjectives tab.',
         ),
       ],
     );
@@ -570,7 +579,7 @@ class _StudyHeroState extends ConsumerState<_StudyHero>
           if (_sound != 'off') ...[
             const Icon(Icons.volume_down, size: 18),
             SizedBox(
-              width: 90,
+              width: 70,
               child: Slider(
                 value: _volume,
                 onChanged: (v) {
@@ -688,24 +697,25 @@ class _RainPainter extends CustomPainter {
 }
 
 class _GrammarLessons extends StatefulWidget {
-  const _GrammarLessons();
+  const _GrammarLessons({super.key, this.initialLevel = 'N5'});
+  final String initialLevel;
   @override
   State<_GrammarLessons> createState() => _GrammarLessonsState();
 }
 
 class _GrammarLessonsState extends State<_GrammarLessons> {
-  String? _level = 'N5';
+  late String? _level = widget.initialLevel;
   final Map<String, int> _answers = {};
   @override
   Widget build(BuildContext context) {
-    final items = grammarLessons
+    final items = allGrammarLessons
         .where((g) => _level == null || g.level == _level)
         .toList();
     return Column(
       children: [
         _notice(
           context,
-          'Original N5/N4 core grammar lessons written for MyLife OS '
+          '${allGrammarLessons.length} original N5/N4 core grammar lessons written for MyLife OS '
           '(standard beginner order, not copied textbook text, not a complete official JLPT list).',
         ),
         _LevelFilter(_level, (v) => setState(() => _level = v)),
@@ -787,13 +797,14 @@ class _GrammarLessonsState extends State<_GrammarLessons> {
 }
 
 class _Adjectives extends StatefulWidget {
-  const _Adjectives();
+  const _Adjectives({super.key, this.initialLevel = 'N5'});
+  final String initialLevel;
   @override
   State<_Adjectives> createState() => _AdjectivesState();
 }
 
 class _AdjectivesState extends State<_Adjectives> {
-  String? _level;
+  late String? _level = widget.initialLevel;
   @override
   Widget build(BuildContext context) {
     final items = vocabData
@@ -807,8 +818,9 @@ class _AdjectivesState extends State<_Adjectives> {
       children: [
         _notice(
           context,
-          'Keiyoushi (adjectives): i-adjectives end in い, na-adjectives take な before a noun. '
-          'Tap one to see all forms.',
+          'Keiyoushi: N5 ${vocabData.where((v) => v.type.contains('adjective') && v.level == 'N5').length} + '
+          'N4 ${vocabData.where((v) => v.type.contains('adjective') && v.level == 'N4').length} adjectives '
+          '(commonly-cited core sets; no official JLPT list). i-adjectives end in い, na-adjectives take な. Tap for all forms.',
         ),
         _LevelFilter(_level, (v) => setState(() => _level = v)),
         Expanded(
@@ -856,15 +868,18 @@ Widget _empty(BuildContext context, String text) => Center(
 );
 
 Widget _notice(BuildContext context, String text) => Card(
-  margin: const EdgeInsets.all(12),
+  margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
   color: Theme.of(context).colorScheme.secondaryContainer,
-  child: Padding(padding: const EdgeInsets.all(12), child: Text(text)),
+  child: Padding(
+    padding: const EdgeInsets.all(10),
+    child: Text(text, style: const TextStyle(fontSize: 12.5, height: 1.35)),
+  ),
 );
 
-const _starterNote =
-    'Starter dataset / ආරම්භක දත්ත: original examples written for MyLife OS. '
-    'This is not a complete JLPT N5–N1 dataset. Licensed data can be imported later (see docs). '
-    'Listening/speaking practice needs device TTS/microphone integration — planned, not faked here.';
+String get _starterNote =>
+    'Vocabulary: N5 ${vocabData.where((v) => v.level == 'N5').length} + '
+    'N4 ${vocabData.where((v) => v.level == 'N4').length} words (commonly-cited core sets; '
+    'JLPT publishes no official word list). Original examples written for MyLife OS.';
 
 class _Kana extends StatefulWidget {
   const _Kana();
@@ -881,8 +896,8 @@ class _KanaState extends State<_Kana> {
         SegmentedButton<bool>(
           showSelectedIcon: false,
           segments: const [
-            ButtonSegment(value: false, label: Text('ひらがな Hiragana')),
-            ButtonSegment(value: true, label: Text('カタカナ Katakana')),
+            ButtonSegment(value: false, label: Text('ひらがな')),
+            ButtonSegment(value: true, label: Text('カタカナ')),
           ],
           selected: {_katakana},
           onSelectionChanged: (v) => setState(() => _katakana = v.first),
@@ -894,6 +909,7 @@ class _KanaState extends State<_Kana> {
               crossAxisCount: 5,
               mainAxisSpacing: 8,
               crossAxisSpacing: 8,
+              childAspectRatio: 0.78,
             ),
             itemCount: kanaChart.length,
             itemBuilder: (context, i) {
@@ -973,13 +989,14 @@ class _LevelFilter extends StatelessWidget {
 }
 
 class _VocabList extends StatefulWidget {
-  const _VocabList();
+  const _VocabList({super.key, this.initialLevel = 'N5'});
+  final String initialLevel;
   @override
   State<_VocabList> createState() => _VocabState();
 }
 
 class _VocabState extends State<_VocabList> {
-  String? _level;
+  late String? _level = widget.initialLevel;
   String _q = '';
   final _searchCtrl = TextEditingController();
   bool _kanaOpen = false;
@@ -1072,13 +1089,14 @@ class _VocabState extends State<_VocabList> {
 }
 
 class _KanjiList extends StatefulWidget {
-  const _KanjiList();
+  const _KanjiList({super.key, this.initialLevel = 'N5'});
+  final String initialLevel;
   @override
   State<_KanjiList> createState() => _KanjiState();
 }
 
 class _KanjiState extends State<_KanjiList> {
-  String? _level;
+  late String? _level = widget.initialLevel;
   @override
   Widget build(BuildContext context) {
     final items = kanjiData
@@ -1100,6 +1118,7 @@ class _KanjiState extends State<_KanjiList> {
                     crossAxisCount: 4,
                     mainAxisSpacing: 8,
                     crossAxisSpacing: 8,
+                    childAspectRatio: 0.72,
                   ),
                   itemCount: items.length,
                   itemBuilder: (context, i) {
@@ -1127,17 +1146,19 @@ class _KanjiState extends State<_KanjiList> {
                             ],
                           ),
                         ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(k.char, style: const TextStyle(fontSize: 32)),
-                            Text(
-                              k.si,
-                              style: const TextStyle(fontSize: 11),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(k.char, style: const TextStyle(fontSize: 32, height: 1.1)),
+                                Text(k.si, style: const TextStyle(fontSize: 11, height: 1.2), maxLines: 1),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     );
@@ -1197,7 +1218,8 @@ Future<void> _recordReview(
 }
 
 class _Flashcards extends ConsumerStatefulWidget {
-  const _Flashcards();
+  const _Flashcards({super.key, this.initialLevel = 'N5'});
+  final String initialLevel;
   @override
   ConsumerState<_Flashcards> createState() => _FlashState();
 }
@@ -1207,18 +1229,20 @@ class _FlashState extends ConsumerState<_Flashcards> {
   bool _show = false;
   bool _grading = false;
   String _deck = 'Vocab'; // Vocab | Kanji | Grammar
-  List<(String, String, String, String)> get _cards => switch (_deck) {
+  late String? _level = widget.initialLevel;
+  bool _inLevel(String l) => _level == null || l == _level;
+  List<(String, String, String, String, String)> get _cards => switch (_deck) {
     'Kanji' => [
-      for (final k in kanjiData)
-        (k.char, '${k.onYomi} · ${k.kunYomi}', '${k.si} · ${k.en}', k.examples),
+      for (final k in kanjiData.where((k) => _inLevel(k.level)))
+        (k.char, '${k.onYomi} · ${k.kunYomi}', '${k.si} · ${k.en}', k.examples, k.level),
     ],
     'Grammar' => [
-      for (final g in grammarLessons)
-        (g.pattern, g.title, '${g.meaningSi} · ${g.meaningEn}', g.exampleJp),
+      for (final g in allGrammarLessons.where((g) => _inLevel(g.level)))
+        (g.pattern, g.title, '${g.meaningSi} · ${g.meaningEn}', g.exampleJp, g.level),
     ],
     _ => [
-      for (final v in vocabData)
-        (v.word, '${v.reading} · ${v.romaji}', '${v.si} · ${v.en}', v.example),
+      for (final v in vocabData.where((v) => _inLevel(v.level)))
+        (v.word, '${v.reading} · ${v.romaji}', '${v.si} · ${v.en}', v.example, v.level),
     ],
   };
   @override
@@ -1230,22 +1254,29 @@ class _FlashState extends ConsumerState<_Flashcards> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        SegmentedButton<String>(
-          showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: 'Vocab', label: Text('Vocab')),
-            ButtonSegment(value: 'Kanji', label: Text('Kanji')),
-            ButtonSegment(value: 'Grammar', label: Text('Grammar')),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final d in const ['Vocab', 'Kanji', 'Grammar'])
+              ChoiceChip(
+                label: Text(d),
+                selected: _deck == d,
+                onSelected: (_) => setState(() {
+                  _deck = d;
+                  _index = 0;
+                  _show = false;
+                }),
+              ),
           ],
-          selected: {_deck},
-          onSelectionChanged: (v) => setState(() {
-            _deck = v.first;
-            _index = 0;
-            _show = false;
-          }),
         ),
+        _LevelFilter(_level, (v) => setState(() {
+          _level = v;
+          _index = 0;
+          _show = false;
+        })),
         const SizedBox(height: 10),
-        Text('Card ${(_index % cards.length) + 1} / ${cards.length} · $_deck'),
+        Text('Card ${(_index % cards.length) + 1} / ${cards.length} · $_deck · ${_level ?? 'All'} · ${card.$5}'),
         Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(28),
@@ -1367,7 +1398,7 @@ class _FlashState extends ConsumerState<_Flashcards> {
 
   Future<void> _grade(
     AppState app,
-    (String, String, String, String) card,
+    (String, String, String, String, String) card,
     int quality,
   ) async {
     if (_grading) return;
@@ -1377,7 +1408,7 @@ class _FlashState extends ConsumerState<_Flashcards> {
         app,
         '${_deck.toLowerCase()}:${card.$1}',
         _deck.toLowerCase(),
-        'N5',
+        card.$5,
         quality,
       );
     } catch (_) {
@@ -1393,7 +1424,8 @@ class _FlashState extends ConsumerState<_Flashcards> {
 }
 
 class _Quiz extends ConsumerStatefulWidget {
-  const _Quiz();
+  const _Quiz({super.key, this.initialLevel = 'N5'});
+  final String initialLevel;
   @override
   ConsumerState<_Quiz> createState() => _QuizState();
 }
@@ -1405,6 +1437,8 @@ class _QuizState extends ConsumerState<_Quiz> {
   String? _feedback;
   bool _answering = false;
   int _score = 0, _total = 0;
+  late String? _level = widget.initialLevel;
+  List<Vocab> get _pool => vocabData.where((v) => _level == null || v.level == _level).toList();
 
   @override
   void initState() {
@@ -1413,9 +1447,10 @@ class _QuizState extends ConsumerState<_Quiz> {
   }
 
   void _next() {
-    if (vocabData.isEmpty) return;
-    _q = vocabData[_rng.nextInt(vocabData.length)];
-    final others = vocabData.where((v) => v.word != _q.word).toList()
+    final pool = _pool;
+    if (pool.isEmpty) return;
+    _q = pool[_rng.nextInt(pool.length)];
+    final others = pool.where((v) => v.word != _q.word).toList()
       ..shuffle(_rng);
     _options = [_q, ...others.take(3)]..shuffle(_rng);
     _feedback = null;
@@ -1424,11 +1459,12 @@ class _QuizState extends ConsumerState<_Quiz> {
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
-    if (vocabData.isEmpty) return _empty(context, app.l.t('noData'));
+    if (_pool.isEmpty) return _empty(context, app.l.t('noData'));
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text('${app.l.tr('ලකුණු', 'Score', 'スコア')}: $_score / $_total'),
+        _LevelFilter(_level, (v) => setState(() { _level = v; _next(); })),
+        Text('${app.l.tr('ලකුණු', 'Score', 'スコア')}: $_score / $_total · ${_level ?? 'All'}'),
         const SizedBox(height: 12),
         Text(
           '「${_q.word}」(${_q.reading}) — meaning? / අර්ථය කුමක්ද?',
