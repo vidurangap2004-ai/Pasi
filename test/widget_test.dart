@@ -1,0 +1,19 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mylife_os/main.dart';
+
+void main() {
+  testWidgets('app shell renders loading then title', (tester) async {
+    await tester.pumpWidget(const ProviderScope(child: MyLifeApp()));
+    // Database opens asynchronously; initial frame shows progress or shell.
+    expect(find.byType(MaterialApp), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(Scaffold), findsWidgets);
+  });
+
+  test('17 modules are registered', () {
+    expect(modules.length, 17);
+    expect(modules.map((m) => m.key).toSet().length, 17);
+  });
+}

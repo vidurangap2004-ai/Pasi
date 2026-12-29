@@ -1,0 +1,98 @@
+import 'integrations.dart';
+
+/// AI fallback chain with automatic switching.
+///
+/// Order for general questions:
+///  1. User's own key provider (Gemini primary when its key is entered,
+///     or Groq/OpenRouter/custom as selected in Settings)
+///  2. Pollinations Classic (keyless, free, rate-limited)
+///  3. LLM7 anonymous (keyless, free, limits unpublished)
+///  4. On-device assistant (always available, handled by caller)
+///
+/// Personal-data questions never enter this chain — the on-device
+/// assistant answers them locally. On 402/429/timeout/5xx a provider is
+/// put in cooldown (respecting Retry-After) and the next is tried.
+class AiAttempt {
+  const AiAttempt(this.id, this.label, this.run);
+  final String id;
+  final String label;
+  final Future<String> Function() run;
+}
+
+class AiChainResult {
+  const AiChainResult(
+    this.text,
+    this.providerId,
+    this.providerLabel,
+    this.triedProviders,
+  );
+  final String text;
+  final String providerId;
+  final String providerLabel;
+  final List<String> triedProviders;
+}
+
+class AiChain {
+  AiChain({
+    required this.cooldowns,
+    required this.saveCooldown,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
+
+  /// providerId -> cooldown-until epoch milliseconds (persisted by caller).
+  final Map<String, int> cooldowns;
+  final Future<void> Function(String providerId, int untilEpochMs) saveCooldown;
+  final DateTime Function() _now;
+
+  bool inCooldown(String id) {
+    final until = cooldowns[id];
+    return until != null && until > _now().millisecondsSinceEpoch;
+  }
+
+  /// Tries each attempt in order. Returns null when every provider is in
+  /// cooldown or fails — caller then uses the on-device assistant.
+  Future<AiChainResult?> ask(List<AiAttempt> attempts) async {
+    final tried = <String>[];
+    for (final attempt in attempts) {
+      if (inCooldown(attempt.id)) continue;
+      tried.add(attempt.id);
+      try {
+        final text = await attempt.run();
+        if (text.trim().isEmpty) continue;
+        return AiChainResult(text, attempt.id, attempt.label, tried);
+      } on IntegrationException catch (e) {
+        final retry = e.retryAfterSeconds;
+        final seconds = retry != null && retry > 0
+            ? retry
+            : (e.statusCode == 402 || e.statusCode == 429)
+            ? 3600
+            : 300;
+        final until = _now()
+            .add(Duration(seconds: seconds))
+            .millisecondsSinceEpoch;
+        cooldowns[attempt.id] = until;
+        await saveCooldown(attempt.id, until);
+        continue;
+      } catch (_) {
+        final until = _now()
+            .add(const Duration(minutes: 5))
+            .millisecondsSinceEpoch;
+        cooldowns[attempt.id] = until;
+        await saveCooldown(attempt.id, until);
+        continue;
+      }
+    }
+    return null;
+  }
+}
+
+/// Orders provider ids by the user's saved priority, appending any
+/// providers not yet in the list in their default order.
+List<String> orderByPriority(List<String> allIds, String? savedPriority) {
+  final saved = (savedPriority ?? '')
+      .split(',')
+      .map((e) => e.trim())
+      .where(allIds.contains)
+      .toList();
+  return [...saved, ...allIds.where((id) => !saved.contains(id))];
+}
