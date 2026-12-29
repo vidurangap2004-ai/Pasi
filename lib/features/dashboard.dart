@@ -51,7 +51,8 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
   /// Runs once; only shown on the dashboard when something needs
   /// attention, with Retry + Report a problem.
   Future<CcHealthReport> _checkHealth(AppState app) {
-    final aiOn = app.settings['ai_pollinations_enabled'] != 'false' ||
+    final aiOn =
+        app.settings['ai_pollinations_enabled'] != 'false' ||
         app.settings['ai_llm7_enabled'] != 'false';
     return controlCenterFor(app).healthCheck(
       databaseOk: app.db != null && app.error == null,
@@ -60,7 +61,9 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
         return true;
       },
       aiAvailable: aiOn,
-      aiDetail: aiOn ? 'App AI chat is ready (free providers + on-device).' : '',
+      aiDetail: aiOn
+          ? 'App AI chat is ready (free providers + on-device).'
+          : '',
     );
   }
 
@@ -70,7 +73,7 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
       future: _health,
       builder: (context, snap) {
         final report = snap.data;
-        if (report == null || !report.needsAttention) {
+        if (snap.hasError || report == null || !report.needsAttention) {
           return const SizedBox.shrink();
         }
         final cs = Theme.of(context).colorScheme;
@@ -716,7 +719,19 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 18, 16, 110),
                 sliver: SliverList.builder(
                   itemCount: visible.length,
-                  itemBuilder: (_, i) => card(visible[i]),
+                  itemBuilder: (_, i) {
+                    // One bad card (unexpected stored data) must never
+                    // take the whole dashboard to the black error
+                    // screen — skip it and keep the rest working.
+                    Widget child;
+                    try {
+                      child = card(visible[i]);
+                    } catch (e) {
+                      debugPrint('Dashboard card ${visible[i]} failed: $e');
+                      child = const SizedBox.shrink();
+                    }
+                    return _StaggerIn(index: i, child: child);
+                  },
                 ),
               ),
             ],
@@ -938,11 +953,7 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              app.l.tr(
-                                'මුදල් බලන්න',
-                                'View finance',
-                                '家計を見る',
-                              ),
+                              app.l.tr('මුදල් බලන්න', 'View finance', '家計を見る'),
                               style: const TextStyle(
                                 color: _onLime,
                                 fontSize: 14,
@@ -1268,6 +1279,38 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Light staggered card entrance: fade + rise, delayed by index.
+/// Runs once per mount, respects reduce-motion, no per-frame cost
+/// after it settles.
+class _StaggerIn extends ConsumerWidget {
+  const _StaggerIn({required this.index, required this.child});
+  final int index;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final reduce =
+        ref.watch(
+          appStateProvider.select((a) => a.settings['reduce_motion'] == 'true'),
+        ) ||
+        MediaQuery.disableAnimationsOf(context);
+    if (reduce) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 320 + (index.clamp(0, 6) * 45)),
+      curve: Curves.easeOutCubic,
+      builder: (_, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(0, 16 * (1 - t)),
+          child: child,
+        ),
+      ),
+      child: child,
     );
   }
 }

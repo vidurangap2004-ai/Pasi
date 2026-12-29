@@ -390,8 +390,7 @@ class _QuickAction extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(22),
         side: BorderSide(
-          color: (tileColor ??
-                  Theme.of(context).colorScheme.outlineVariant)
+          color: (tileColor ?? Theme.of(context).colorScheme.outlineVariant)
               .withValues(alpha: 0.55),
         ),
       ),
@@ -684,8 +683,9 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen>
             ),
             indicatorSize: TabBarIndicatorSize.tab,
             labelColor: Theme.of(context).colorScheme.onPrimary,
-            unselectedLabelColor:
-                Theme.of(context).colorScheme.onSurfaceVariant,
+            unselectedLabelColor: Theme.of(context)
+                .colorScheme
+                .onSurfaceVariant,
             labelStyle: const TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w700,
@@ -973,9 +973,7 @@ class _OverviewState extends ConsumerState<_Overview> {
                 color: _dark(context)
                     ? const Color(0xFF101410)
                     : const Color(0xFF111613),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.08),
-                ),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                 boxShadow: [
                   BoxShadow(
                     color: Colors.black.withValues(alpha: 0.28),
@@ -2312,6 +2310,7 @@ class _TxState extends ConsumerState<_Transactions> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: null,
         backgroundColor: _lime,
         foregroundColor: _onLime,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -3334,9 +3333,8 @@ class _ReportState extends ConsumerState<_Report> {
         final f = File('${dir.path}/$name');
         await f.writeAsBytes(bytes);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('PDF saved ✓ ${f.path}')),
-          );
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('PDF saved ✓ ${f.path}')));
         }
       }
     } catch (e) {

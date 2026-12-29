@@ -404,6 +404,7 @@ class _State extends ConsumerState<PlannerScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: null,
         onPressed: () => _edit(context, app, null),
         icon: const Icon(Icons.add),
         label: Text(app.l.tr('සැලසුමක් එකතු කරන්න', 'Add plan', '予定を追加')),

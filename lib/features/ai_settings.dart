@@ -25,6 +25,7 @@ import '../core/control_center.dart';
 import 'integrations_screen.dart' show IntegrationsScreen;
 import 'generic_module.dart' show confirmDialog;
 import 'study_data.dart';
+import 'kana_keyboard.dart';
 
 /// Assistant (v0.6, chat-first): Sinhala-first AI chat with provider
 /// fallback chain (Gemini free key -> Groq/OpenRouter free ->
@@ -49,6 +50,8 @@ class _Msg {
 
 class _AiState extends ConsumerState<AiScreen> {
   final _input = TextEditingController();
+  final _inputFocus = FocusNode();
+  bool _kanaOpen = false;
   final _scroll = ScrollController();
   bool _typing = false;
   String _lastProvider = 'App AI (on-device)';
@@ -95,6 +98,7 @@ class _AiState extends ConsumerState<AiScreen> {
   @override
   void dispose() {
     _input.dispose();
+    _inputFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -362,6 +366,8 @@ class _AiState extends ConsumerState<AiScreen> {
                 Expanded(
                   child: TextField(
                     controller: _input,
+                    focusNode: _inputFocus,
+                    scrollPadding: const EdgeInsets.only(bottom: 160),
                     minLines: 1,
                     maxLines: 4,
                     textInputAction: TextInputAction.send,
@@ -382,6 +388,10 @@ class _AiState extends ConsumerState<AiScreen> {
                     onSubmitted: (v) => _send(app, v),
                   ),
                 ),
+                KanaToggleButton(
+                  open: _kanaOpen,
+                  onPressed: () => setState(() => _kanaOpen = !_kanaOpen),
+                ),
                 IconButton(
                   icon: const Icon(Icons.mic),
                   tooltip: 'Speak',
@@ -394,6 +404,17 @@ class _AiState extends ConsumerState<AiScreen> {
               ],
             ),
           ),
+          if (_kanaOpen)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: KanaKeyboard(
+                controller: _input,
+                onClose: () {
+                  setState(() => _kanaOpen = false);
+                  _inputFocus.requestFocus();
+                },
+              ),
+            ),
         ],
       ),
     );

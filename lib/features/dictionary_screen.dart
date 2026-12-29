@@ -8,6 +8,7 @@ import '../core/integrations.dart';
 import '../core/logic.dart' show fmtDate;
 import 'report_problem.dart' show controlCenterFor;
 import 'stroke_practice.dart' show StrokePractice;
+import 'kana_keyboard.dart';
 import 'study_data.dart' show searchStarterVocab, vocabData;
 
 /// Dictionary: offline JMdict pack + online Jisho/KanjiAPI + Tatoeba
@@ -22,9 +23,12 @@ class DictionaryScreen extends ConsumerStatefulWidget {
 
 class _State extends ConsumerState<DictionaryScreen> {
   final _query = TextEditingController();
+  final _queryFocus = FocusNode();
+  bool _kanaOpen = false;
   @override
   void dispose() {
     _query.dispose();
+    _queryFocus.dispose();
     super.dispose();
   }
 
@@ -303,6 +307,8 @@ class _State extends ConsumerState<DictionaryScreen> {
             Expanded(
               child: TextField(
                 controller: _query,
+                focusNode: _queryFocus,
+                scrollPadding: const EdgeInsets.only(bottom: 160),
                 decoration: const InputDecoration(
                   hintText: '水 / みず / mizu / water / වතුර',
                   border: OutlineInputBorder(),
@@ -312,12 +318,26 @@ class _State extends ConsumerState<DictionaryScreen> {
               ),
             ),
             const SizedBox(width: 8),
+            KanaToggleButton(
+              open: _kanaOpen,
+              onPressed: () => setState(() => _kanaOpen = !_kanaOpen),
+            ),
             FilledButton(
               onPressed: _busy ? null : _searchOffline,
               child: Text(app.l.t('search')),
             ),
           ],
         ),
+        if (_kanaOpen) ...[
+          const SizedBox(height: 8),
+          KanaKeyboard(
+            controller: _query,
+            onClose: () {
+              setState(() => _kanaOpen = false);
+              _queryFocus.requestFocus();
+            },
+          ),
+        ],
         Wrap(
           spacing: 8,
           children: [

@@ -41,6 +41,7 @@ class DocumentsScreen extends ConsumerWidget {
         ],
       ),
       floatingActionButton: FloatingActionButton(
+        heroTag: null,
         onPressed: () => _editDoc(context, app, null),
         child: const Icon(Icons.add),
       ),
@@ -586,6 +587,7 @@ class _ShiftsState extends ConsumerState<_Shifts> {
         },
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: null,
         onPressed: () => _editShift(context, app, null),
         icon: const Icon(Icons.add),
         label: Text(app.l.tr('වැඩ මුරයක් එකතු කරන්න', 'Add shift', 'シフトを追加')),

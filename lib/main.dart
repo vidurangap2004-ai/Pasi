@@ -22,6 +22,12 @@ import 'features/modules.dart';
 import 'features/planner.dart';
 import 'features/study.dart';
 
+/// Incremented by the error screen's Retry button; MyLifeApp rebuilds
+/// the Shell with a fresh key so a build crash is never a dead end
+/// (user saw a black "Something went wrong" screen with no way out
+/// when pressing back / after adding an item).
+final shellReset = ValueNotifier<int>(0);
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   // Global error handling: never crash on an uncaught async error;
@@ -29,22 +35,42 @@ void main() {
   FlutterError.onError = (details) {
     debugPrint('Flutter error: ${details.exception}');
   };
-  ErrorWidget.builder = (details) => Material(
-    child: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Text(
-'Something went wrong. Reopen the app; your data is safe.',
-          textAlign: TextAlign.center,
-        ),
-      ),
-    ),
-  );
+  ErrorWidget.builder = recoverableErrorWidget;
   runZonedGuarded(
     () => runApp(const ProviderScope(child: MyLifeApp())),
     (error, stack) => debugPrint('Uncaught error: $error'),
   );
 }
+
+Widget recoverableErrorWidget(FlutterErrorDetails details) => Material(
+    color: const Color(0xFF0B0F0B),
+    child: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.warning_amber,
+              size: 48,
+              color: Color(0xFFB6F09C),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Something went wrong. Your data is safe.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white, fontSize: 17),
+            ),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: () => shellReset.value++,
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
 class ModuleDef {
   const ModuleDef(this.key, this.icon, this.builder);
@@ -178,7 +204,10 @@ class _AppState extends ConsumerState<MyLifeApp> {
                 ),
               ),
             )
-          : const Shell(),
+          : ValueListenableBuilder<int>(
+              valueListenable: shellReset,
+              builder: (_, reset, _) => Shell(key: ValueKey(reset)),
+            ),
     );
   }
 }
@@ -688,7 +717,13 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
     }
     HapticFeedback.selectionClick();
     if (_history.isNotEmpty) {
-      final target = _history.removeLast();
+      var target = _history.removeLast();
+      // Never land on an invalid module index (would crash the Shell
+      // build into the black error screen).
+      if (target != -1 && (target < 0 || target >= modules.length)) {
+        target = 0;
+      }
+      if (!mounted) return;
       setState(() {
         _index = target;
         _visited.add(target);
@@ -1059,11 +1094,50 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
     }
   }
 
-  Widget _body() {
+  Widget _body(AppState app) {
+    // New-gen screen transitions: fade + slide + slight scale,
+    // 300ms physics curve. Keep-alive tabs stay mounted (state and
+    // scroll preserved); only opacity/transform animate, so it is
+    // cheap and never re-runs DB queries. Reduce-motion = instant.
+    final reduce =
+        app.settings['reduce_motion'] == 'true' ||
+        MediaQuery.disableAnimationsOf(context);
+    final duration = reduce
+        ? Duration.zero
+        : const Duration(milliseconds: 300);
+    Widget animated(bool active, Widget child) => AnimatedOpacity(
+      opacity: active ? 1 : 0,
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      child: AnimatedSlide(
+        offset: active ? Offset.zero : const Offset(0.04, 0.02),
+        duration: duration,
+        curve: Curves.easeOutCubic,
+        child: AnimatedScale(
+          scale: active ? 1 : 0.98,
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          child: child,
+        ),
+      ),
+    );
     // Non-primary modules build fresh (cheap, rarely used); primary
     // tabs and More stay alive offstage with tickers muted.
     if (_index != -1 && !_primary.contains(_index)) {
-      return modules[_index].builder(_go);
+      return TweenAnimationBuilder<double>(
+        key: ValueKey('module-$_index'),
+        tween: Tween(begin: 0, end: 1),
+        duration: duration,
+        curve: Curves.easeOutCubic,
+        builder: (_, t, child) => Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(24 * (1 - t), 10 * (1 - t)),
+            child: Transform.scale(scale: 0.98 + 0.02 * t, child: child),
+          ),
+        ),
+        child: modules[_index].builder(_go),
+      );
     }
     final keep = <int>[-1, ..._primary];
     return Stack(
@@ -1075,7 +1149,10 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
               offstage: _index != i,
               child: TickerMode(
                 enabled: _index == i,
-                child: i == -1 ? _MoreGrid(goTo: _go) : modules[i].builder(_go),
+                child: animated(
+                  _index == i,
+                  i == -1 ? _MoreGrid(goTo: _go) : modules[i].builder(_go),
+                ),
               ),
             ),
       ],
@@ -1151,6 +1228,10 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       },
       child: Scaffold(
       key: _scaffoldKey,
+      // Typing first: body resizes above the keyboard, and the
+      // bottom nav / FAB hide while typing so nothing covers the
+      // field being edited.
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         leading: _index == 0
             ? IconButton(
@@ -1268,12 +1349,14 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
           ],
         ),
       ),
-      body: _body(),
+      body: _body(app),
       // Quick-add only on the dashboard: a shell FAB on every screen
       // sat exactly on top of each module's own + button (Planner add
       // plan, Work add shift, Finance...), so those could never be tapped.
-      floatingActionButton: _index == 0
+      floatingActionButton: _index == 0 &&
+              MediaQuery.viewInsetsOf(context).bottom == 0
           ? FloatingActionButton.extended(
+        heroTag: null,
               tooltip: app.l.t('quickAdd'),
               onPressed: () => _quickAdd(context, app),
               icon: const Icon(Icons.add),
@@ -1284,7 +1367,9 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       // screen edges, lime indicator behind the selected destination.
       // Scaffold still reserves its space, so module content (and the
       // quick-add FAB above it) can never hide underneath.
-      bottomNavigationBar: SafeArea(
+      bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
+          ? null
+          : SafeArea(
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
@@ -1323,12 +1408,31 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
                     for (final i in _primary)
                       NavigationDestination(
                         icon: Icon(modules[i].icon),
-                        selectedIcon: Icon(modules[i].icon),
+                        // Animated tab indicator: selected icon springs
+                        // in with a small scale pop (NavigationBar
+                        // animates the pill behind it).
+                        selectedIcon: TweenAnimationBuilder<double>(
+                          key: ValueKey('tab-$i-$_index'),
+                          tween: Tween(begin: 0.7, end: 1),
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeOutBack,
+                          builder: (_, t, child) =>
+                              Transform.scale(scale: t, child: child),
+                          child: Icon(modules[i].icon),
+                        ),
                         label: app.l.t(modules[i].key),
                       ),
                     NavigationDestination(
                       icon: const Icon(Icons.grid_view),
-                      selectedIcon: const Icon(Icons.grid_view),
+                      selectedIcon: TweenAnimationBuilder<double>(
+                        key: ValueKey('tab-more-$_index'),
+                        tween: Tween(begin: 0.7, end: 1),
+                        duration: const Duration(milliseconds: 280),
+                        curve: Curves.easeOutBack,
+                        builder: (_, t, child) =>
+                            Transform.scale(scale: t, child: child),
+                        child: const Icon(Icons.grid_view),
+                      ),
                       label: app.l.t('more'),
                     ),
                   ],

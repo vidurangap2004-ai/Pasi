@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
+import 'kana_keyboard.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/app_state.dart';
@@ -171,6 +172,13 @@ class _VocabList extends StatefulWidget {
 class _VocabState extends State<_VocabList> {
   String? _level;
   String _q = '';
+  final _searchCtrl = TextEditingController();
+  bool _kanaOpen = false;
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
   @override
   Widget build(BuildContext context) {
     final items = vocabData
@@ -188,15 +196,36 @@ class _VocabState extends State<_VocabList> {
         _LevelFilter(_level, (v) => setState(() => _level = v)),
         Padding(
           padding: const EdgeInsets.all(12),
-          child: TextField(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
-              hintText: 'Search / සොයන්න',
-              border: OutlineInputBorder(),
-            ),
-            onChanged: (v) => setState(() => _q = v.toLowerCase()),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _searchCtrl,
+                  scrollPadding: const EdgeInsets.only(bottom: 160),
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search),
+                    hintText: 'Search / සොයන්න',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (v) => setState(() => _q = v.toLowerCase()),
+                ),
+              ),
+              KanaToggleButton(
+                open: _kanaOpen,
+                onPressed: () => setState(() => _kanaOpen = !_kanaOpen),
+              ),
+            ],
           ),
         ),
+        if (_kanaOpen)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: KanaKeyboard(
+              controller: _searchCtrl,
+              onChanged: (v) => setState(() => _q = v.toLowerCase()),
+              onClose: () => setState(() => _kanaOpen = false),
+            ),
+          ),
         Expanded(
           child: items.isEmpty
               ? _empty(

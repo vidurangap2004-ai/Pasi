@@ -108,10 +108,8 @@ class CcHealthReport {
   const CcHealthReport(this.items, this.checkedAt);
   final List<CcHealthItem> items;
   final DateTime checkedAt;
-  bool get hasProblem =>
-      items.any((i) => i.status == CcHealthStatus.problem);
-  bool get hasWarning =>
-      items.any((i) => i.status == CcHealthStatus.warning);
+  bool get hasProblem => items.any((i) => i.status == CcHealthStatus.problem);
+  bool get hasWarning => items.any((i) => i.status == CcHealthStatus.warning);
   bool get needsAttention => hasProblem || hasWarning;
 }
 
@@ -131,7 +129,7 @@ class ControlCenter {
   final DateTime Function() _now;
   final Future<void> Function(Duration) _delay;
 
-  static const appVersion = '0.7.0+11';
+  static const appVersion = '0.7.1+12';
   static const errorLogKey = 'cc_error_log';
   static const queueKey = 'cc_offline_queue';
   static const reportQueueKey = 'cc_report_queue';
@@ -242,7 +240,10 @@ class ControlCenter {
   static String _sanitize(String text) {
     var out = text;
     out = out.replaceAll(
-      RegExp(r'(key|token|secret|password)[=: ]+[^\s,;]+', caseSensitive: false),
+      RegExp(
+        r'(key|token|secret|password)[=: ]+[^\s,;]+',
+        caseSensitive: false,
+      ),
       r'$1=***',
     );
     out = out.replaceAll(RegExp(r'\b[A-Za-z0-9_\-]{32,}\b'), '***');
@@ -308,10 +309,7 @@ class ControlCenter {
     final trimmed = queue.length > maxQueueItems
         ? queue.sublist(queue.length - maxQueueItems)
         : queue;
-    await _write(
-      queueKey,
-      jsonEncode(trimmed.map((e) => e.toJson()).toList()),
-    );
+    await _write(queueKey, jsonEncode(trimmed.map((e) => e.toJson()).toList()));
     return item;
   }
 
@@ -493,10 +491,7 @@ class ControlCenter {
   /// Builds a problem report: version + error-log summary + the
   /// user's description. No personal data (no amounts, notes, plans,
   /// names, keys) is ever included.
-  String buildReport({
-    required String description,
-    List<CcErrorEntry>? log,
-  }) {
+  String buildReport({required String description, List<CcErrorEntry>? log}) {
     final entries = log ?? errorLog().take(10).toList();
     final b = StringBuffer()
       ..writeln('MyLife OS problem report')

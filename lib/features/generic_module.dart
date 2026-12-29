@@ -403,6 +403,7 @@ class _State extends ConsumerState<GenericModuleScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: null,
         onPressed: () => _edit(context, app, null),
         icon: const Icon(Icons.add),
         label: Text(app.l.t('add')),
