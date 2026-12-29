@@ -18,6 +18,7 @@ void main() {
               base64Decode(entity.readAsStringSync().replaceAll(RegExp(r'\s'), '')),
             );
             decoded++;
+            entity.deleteSync();
           } catch (_) {
             // A single bad asset must not block the whole build.
           }
