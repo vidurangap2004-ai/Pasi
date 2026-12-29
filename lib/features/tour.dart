@@ -6,11 +6,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app_state.dart';
 
-/// Mira, the MyLife OS mascot (original character).
-/// Style from Settings: realistic (default) / cute / off.
-/// Lifelike pure-Flutter animation: breathing scale, gentle float/sway,
-/// Ken Burns pan-zoom, parallax sparkles, soft shadow. Respects
-/// reduce-motion (system accessibility + in-app setting).
+/// Mira, the MyLife OS mascot — a pure-Flutter animated character
+/// (no photo): breathing/bouncing body, blinking eyes, waving arm,
+/// smiling mouth, rosy cheeks and sparkles. Respects reduce-motion.
 class MiraMascot extends ConsumerStatefulWidget {
   const MiraMascot({super.key, this.size = 160});
   final double size;
@@ -22,7 +20,7 @@ class _MiraState extends ConsumerState<MiraMascot>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 4200),
+    duration: const Duration(milliseconds: 2400),
   );
 
   @override
@@ -34,8 +32,7 @@ class _MiraState extends ConsumerState<MiraMascot>
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
-    final style = app.settings['mascot_style'] ?? 'realistic';
-    if (style == 'off') {
+    if (app.settings['mascot_style'] == 'off') {
       return Icon(Icons.auto_awesome, size: widget.size * 0.5);
     }
     final reduceMotion =
@@ -44,82 +41,188 @@ class _MiraState extends ConsumerState<MiraMascot>
     if (reduceMotion) {
       _controller.stop();
     } else if (!_controller.isAnimating) {
-      _controller.repeat(reverse: true);
+      _controller.repeat();
     }
-    final asset = style == 'cute'
-        ? 'assets/images/mascot_mira.webp'
-        : 'assets/images/mascot_mira_realistic.webp';
-    final image = Image.asset(
-      asset,
+    final primary = Theme.of(context).colorScheme.primary;
+    return SizedBox(
       width: widget.size,
       height: widget.size,
-      fit: BoxFit.contain,
-      errorBuilder: (_, _, _) =>
-          Icon(Icons.auto_awesome, size: widget.size * 0.6),
-    );
-    if (reduceMotion) return image;
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, child) {
-        final t = Curves.easeInOut.transform(_controller.value);
-        final breathing = 1.0 + 0.018 * t; // slow breathing
-        final kenBurns = 1.04 + 0.05 * t; // pan-zoom
-        return Stack(
-          alignment: Alignment.center,
-          children: [
-            // Soft shadow that breathes with her.
-            Positioned(
-              bottom: 2,
-              child: Container(
-                width: widget.size * (0.55 - 0.06 * t),
-                height: widget.size * 0.07,
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.18 - 0.05 * t),
-                  borderRadius: BorderRadius.circular(100),
-                ),
-              ),
-            ),
-            // Parallax sparkles.
-            for (var i = 0; i < 6; i++)
-              Positioned(
-                left:
-                    widget.size *
-                    (0.08 + 0.16 * i) *
-                    (1 + 0.03 * math.sin(t * math.pi + i)),
-                top:
-                    widget.size * (0.12 + 0.11 * (i % 3)) -
-                    14 * ((t + i * 0.17) % 1),
-                child: Opacity(
-                  opacity: 0.25 + 0.55 * ((t + i * 0.23) % 1),
-                  child: Icon(
-                    Icons.star,
-                    size: 10 + (i % 3) * 4,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-              ),
-            Transform.translate(
-              offset: Offset(3 * math.sin(t * math.pi), -9 * t),
-              child: Transform.rotate(
-                angle: 0.015 * math.sin(t * math.pi),
-                child: Transform.scale(
-                  scale: breathing,
-                  child: ClipRect(
-                    child: Transform.scale(
-                      scale: kenBurns,
-                      alignment: Alignment(-0.25 + 0.5 * t, -0.15 + 0.3 * t),
-                      child: child,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-      child: image,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          final t = reduceMotion ? 0.25 : _controller.value;
+          return CustomPaint(
+            painter: _MiraPainter(t: t, primary: primary),
+            size: Size.square(widget.size),
+          );
+        },
+      ),
     );
   }
+}
+
+class _MiraPainter extends CustomPainter {
+  _MiraPainter({required this.t, required this.primary});
+  final double t; // 0..1 loop
+  final Color primary;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final bounce = math.sin(t * math.pi * 2) * w * 0.02;
+    final cx = w / 2;
+    final headCy = w * 0.42 + bounce;
+    final headR = w * 0.27;
+    final skin = Paint()..color = const Color(0xFFFFDFC4);
+    final hair = Paint()..color = const Color(0xFF5D4037);
+    final dress = Paint()..color = primary;
+
+    // Soft shadow.
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(cx, w * 0.94),
+        width: w * 0.5,
+        height: w * 0.07,
+      ),
+      Paint()..color = Colors.black.withValues(alpha: 0.15),
+    );
+    // Dress/body (rounded trapezoid via path).
+    final body = Path()
+      ..moveTo(cx - w * 0.13, headCy + headR * 0.85)
+      ..lineTo(cx + w * 0.13, headCy + headR * 0.85)
+      ..lineTo(cx + w * 0.24, w * 0.92 + bounce)
+      ..quadraticBezierTo(
+        cx,
+        w * 0.98 + bounce,
+        cx - w * 0.24,
+        w * 0.92 + bounce,
+      )
+      ..close();
+    canvas.drawPath(body, dress);
+    // Waving arm (right), rotates back and forth.
+    final wave = math.sin(t * math.pi * 4) * 0.5;
+    final shoulder = Offset(cx + w * 0.14, headCy + headR * 0.95);
+    final hand = Offset(
+      shoulder.dx + w * 0.16 * math.cos(-0.9 + wave),
+      shoulder.dy + w * 0.16 * math.sin(-0.9 + wave),
+    );
+    canvas.drawLine(
+      shoulder,
+      hand,
+      Paint()
+        ..color = const Color(0xFFFFDFC4)
+        ..strokeWidth = w * 0.055
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawCircle(hand, w * 0.045, skin);
+    // Left arm resting.
+    canvas.drawLine(
+      Offset(cx - w * 0.14, headCy + headR * 0.95),
+      Offset(cx - w * 0.22, w * 0.78 + bounce),
+      Paint()
+        ..color = const Color(0xFFFFDFC4)
+        ..strokeWidth = w * 0.055
+        ..strokeCap = StrokeCap.round,
+    );
+    // Hair back + face.
+    canvas.drawCircle(Offset(cx, headCy - headR * 0.08), headR * 1.12, hair);
+    canvas.drawCircle(Offset(cx, headCy + headR * 0.12), headR * 0.92, skin);
+    // Hair fringe.
+    canvas.drawArc(
+      Rect.fromCircle(
+        center: Offset(cx, headCy - headR * 0.05),
+        radius: headR * 0.95,
+      ),
+      math.pi,
+      math.pi,
+      true,
+      hair,
+    );
+    // Flower hair clip.
+    final clip = Offset(cx + headR * 0.72, headCy - headR * 0.62);
+    for (var i = 0; i < 5; i++) {
+      final a = i * math.pi * 2 / 5 + t * math.pi * 2;
+      canvas.drawCircle(
+        clip + Offset(math.cos(a), math.sin(a)) * w * 0.028,
+        w * 0.026,
+        Paint()..color = const Color(0xFFF48FB1),
+      );
+    }
+    canvas.drawCircle(clip, w * 0.02, Paint()..color = Colors.amber);
+    // Eyes (blink near end of each loop).
+    final blink = (t > 0.92 && t < 0.98) ? 0.12 : 1.0;
+    final eyeY = headCy + headR * 0.18;
+    for (final dx in [-0.36, 0.36]) {
+      final eye = Offset(cx + headR * dx, eyeY);
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: eye,
+          width: w * 0.055,
+          height: w * 0.075 * blink,
+        ),
+        Paint()..color = const Color(0xFF263238),
+      );
+      if (blink > 0.5) {
+        canvas.drawCircle(
+          eye + Offset(w * 0.012, -w * 0.014),
+          w * 0.013,
+          Paint()..color = Colors.white,
+        );
+      }
+    }
+    // Cheeks + smile.
+    for (final dx in [-0.58, 0.58]) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(cx + headR * dx, headCy + headR * 0.45),
+          width: w * 0.09,
+          height: w * 0.05,
+        ),
+        Paint()..color = const Color(0xFFF8BBD0).withValues(alpha: 0.8),
+      );
+    }
+    canvas.drawArc(
+      Rect.fromCenter(
+        center: Offset(cx, headCy + headR * 0.38),
+        width: w * 0.14,
+        height: w * 0.11,
+      ),
+      0.15 * math.pi,
+      0.7 * math.pi,
+      false,
+      Paint()
+        ..color = const Color(0xFFAD1457)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = w * 0.016
+        ..strokeCap = StrokeCap.round,
+    );
+    // Sparkles.
+    for (var i = 0; i < 4; i++) {
+      final phase = (t + i * 0.25) % 1;
+      final pos = Offset(
+        w * (0.12 + 0.25 * i),
+        w * 0.16 - phase * w * 0.08 + (i.isEven ? 0 : w * 0.1),
+      );
+      final r = w * 0.02 * (0.6 + phase);
+      final star = Path()
+        ..moveTo(pos.dx, pos.dy - r)
+        ..lineTo(pos.dx + r * 0.35, pos.dy - r * 0.35)
+        ..lineTo(pos.dx + r, pos.dy)
+        ..lineTo(pos.dx + r * 0.35, pos.dy + r * 0.35)
+        ..lineTo(pos.dx, pos.dy + r)
+        ..lineTo(pos.dx - r * 0.35, pos.dy + r * 0.35)
+        ..lineTo(pos.dx - r, pos.dy)
+        ..lineTo(pos.dx - r * 0.35, pos.dy - r * 0.35)
+        ..close();
+      canvas.drawPath(
+        star,
+        Paint()..color = Colors.amber.withValues(alpha: 1 - phase),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MiraPainter old) => old.t != t || old.primary != primary;
 }
 
 /// Typewriter speech-bubble text (instant when reduce-motion).
@@ -169,20 +272,28 @@ class _TypewriterState extends State<TypewriterText> {
 
 /// Language switcher: සිංහල | English | 日本語, instant + persisted.
 class LanguageSwitcher extends ConsumerWidget {
-  const LanguageSwitcher({super.key});
+  const LanguageSwitcher({super.key, this.compact = false});
+  final bool compact;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final app = ref.watch(appStateProvider);
     return SegmentedButton<String>(
       showSelectedIcon: false,
-      style: const ButtonStyle(
+      style: ButtonStyle(
         visualDensity: VisualDensity.compact,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        tapTargetSize: MaterialTapTargetSize.padded,
+        minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 10),
+        ),
+        textStyle: const WidgetStatePropertyAll(
+          TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
       ),
-      segments: const [
-        ButtonSegment(value: 'si', label: Text('සිංහල')),
-        ButtonSegment(value: 'en', label: Text('English')),
-        ButtonSegment(value: 'ja', label: Text('日本語')),
+      segments: [
+        ButtonSegment(value: 'si', label: Text(compact ? 'සිං' : 'සිංහල')),
+        const ButtonSegment(value: 'en', label: Text('EN')),
+        ButtonSegment(value: 'ja', label: Text(compact ? '日本' : '日本語')),
       ],
       selected: {app.language},
       onSelectionChanged: (selection) =>

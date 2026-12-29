@@ -503,3 +503,34 @@ const workplacePhrases = <(String, String, String)>[
     'වැඩ මුරය වෙනස් කරන්න පුළුවන්ද?',
   ),
 ];
+
+/// Search starter vocabulary by Sinhala, English, kanji, kana or romaji.
+/// Case-insensitive for Latin text; exact/prefix matches rank first.
+List<Vocab> searchStarterVocab(String query) {
+  final q = query.trim();
+  if (q.isEmpty) return const [];
+  final lower = q.toLowerCase();
+  bool matches(Vocab v) =>
+      v.word.contains(q) ||
+      v.reading.contains(q) ||
+      v.romaji.toLowerCase().contains(lower) ||
+      v.en.toLowerCase().contains(lower) ||
+      v.si.contains(q);
+  int rank(Vocab v) {
+    if (v.word == q || v.reading == q || v.si == q) return 0;
+    if (v.en.toLowerCase() == lower || v.romaji.toLowerCase() == lower) {
+      return 0;
+    }
+    if (v.word.startsWith(q) ||
+        v.reading.startsWith(q) ||
+        v.si.startsWith(q) ||
+        v.en.toLowerCase().startsWith(lower)) {
+      return 1;
+    }
+    return 2;
+  }
+
+  final out = vocabData.where(matches).toList()
+    ..sort((a, b) => rank(a).compareTo(rank(b)));
+  return out;
+}

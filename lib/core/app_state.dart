@@ -44,8 +44,8 @@ class AppState extends ChangeNotifier {
 
   Future<void> setSetting(String key, String value) async {
     settings[key] = value;
+    bump(); // update UI instantly, persist after
     await db?.setSetting(key, value);
-    bump();
   }
 
   // ---- Trash / recycle bin (30 days) ----

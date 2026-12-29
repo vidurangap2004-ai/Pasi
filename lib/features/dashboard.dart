@@ -390,16 +390,60 @@ class DashboardScreen extends ConsumerWidget {
           }
 
           return ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
             children: [
               Text(
                 '$greeting, ${app.profileName}!',
-                style: Theme.of(context).textTheme.headlineSmall,
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                ),
               ),
-              Text('${fmtDate(now)} · ${fmtTime(now)}'),
+              const SizedBox(height: 4),
               Text(
-                app.l.t('slogan'),
-                style: Theme.of(context).textTheme.bodySmall,
+                '${fmtDate(now)} · ${fmtTime(now)}',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  for (final (icon, label, idx) in [
+                    (Icons.event_note, app.l.t('planner'), 1),
+                    (Icons.account_balance_wallet, app.l.t('finance'), 2),
+                    (Icons.school, app.l.t('study'), 3),
+                    (Icons.grid_view, app.l.t('more'), -1),
+                  ])
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: FilledButton.tonal(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 64),
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                          ),
+                          onPressed: () => goTo(idx),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(icon),
+                              const SizedBox(height: 4),
+                              Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 8),
               Align(

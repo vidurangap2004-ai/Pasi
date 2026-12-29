@@ -42,6 +42,7 @@ class _AiState extends ConsumerState<AiScreen> {
   }
 
   String _lastProvider = 'දුරකථනය තුළ On-device';
+  bool _typing = false;
   final List<(String, String)> _chat = [
     (
       'assistant',
@@ -62,6 +63,21 @@ class _AiState extends ConsumerState<AiScreen> {
             title: Text('Mira — AI සහායකයා'),
             subtitle: Text('එක AI එකක් නැවතුණොත් ඊළඟ එක වැඩ කරයි'),
           ),
+          if (_typing)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  SizedBox(width: 8),
+                  Text('Mira හිතනවා… Mira is typing…'),
+                ],
+              ),
+            ),
           Expanded(
             child: ListView.builder(
               padding: const EdgeInsets.all(12),
@@ -167,14 +183,29 @@ class _AiState extends ConsumerState<AiScreen> {
     final q = text.trim();
     if (q.isEmpty) return;
     _input.clear();
-    setState(() => _chat.add(('user', q)));
-    await app.db!.insert('ai_conversations', {'role': 'user', 'message': q});
-    final answer = await _answer(app, q);
-    await app.db!.insert('ai_conversations', {
-      'role': 'assistant',
-      'message': answer,
+    setState(() {
+      _chat.add(('user', q));
+      _typing = true;
     });
-    if (mounted) setState(() => _chat.add(('assistant', answer)));
+    String answer;
+    try {
+      await app.db!.insert('ai_conversations', {'role': 'user', 'message': q});
+      answer = await _answer(app, q);
+    } catch (_) {
+      answer = await _onDeviceFallback(app, q);
+    }
+    try {
+      await app.db!.insert('ai_conversations', {
+        'role': 'assistant',
+        'message': answer,
+      });
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _typing = false;
+        _chat.add(('assistant', answer));
+      });
+    }
   }
 
   Future<String> _answer(AppState app, String q) async {
@@ -355,21 +386,53 @@ class _AiState extends ConsumerState<AiScreen> {
         saveCooldown: (id, until) =>
             app.setSetting('ai_cooldown_$id', '$until'),
       );
-      final result = await chain.ask(attempts);
-      if (result != null) {
-        if (mounted) setState(() => _lastProvider = result.providerLabel);
-        return result.text;
-      }
-      if (mounted) {
-        setState(() => _lastProvider = 'දුරකථනය තුළ On-device');
-      }
-      return 'සියලු නොමිලේ AI සීමාවන් දැනට ඉවරයි හෝ ජාලය නැත. '
-          'උපාංගයේ සහායකයාගෙන් අසන්න: මුදල්, කාර්යයන්, ලේඛන, ජපන් අධ්‍යාපනය. '
-          'Settings → ඒකාබද්ධතා තුළ ඔබේම නොමිලේ Gemini යතුරක් එක් කළ විට එය ප්‍රධාන AI එක වේ.';
+      final result = await askWithFallback(
+        chain,
+        attempts,
+        onDevice: () => _onDeviceFallback(app, q),
+      );
+      if (mounted) setState(() => _lastProvider = result.providerLabel);
+      return result.text;
     }
-    return 'මට තවම එය තේරෙන්නේ නැත. උත්සාහ කරන්න: මුදල්, කාර්යයන්, ලේඛන, ජපන් අධ්‍යාපනය, '
-        'හෝ "කාර්යයක් එකතු කරන්න: ..." '
-        'සාමාන්‍ය ප්‍රශ්න සඳහා Settings → ඒකාබද්ධතා තුළ AI සක්‍රිය කරන්න.';
+    return _onDeviceFallback(app, q);
+  }
+
+  /// Always-visible on-device answer: greeting, dictionary lookup,
+  /// daily summary and clear next steps. Never silence.
+  Future<String> _onDeviceFallback(AppState app, String q) async {
+    final lower = q.toLowerCase();
+    if (lower.contains('ආයුබෝවන්') ||
+        lower.contains('hello') ||
+        lower.contains('hi') ||
+        q.contains('こんにちは')) {
+      return 'ආයුබෝවන් ${app.profileName}! 🌸 මම Mira. '
+          'මගෙන් අසන්න: මුදල් සාරාංශය, අද කාර්යයන්, ලේඛන, ජපන් වචනයක් '
+          '(උදා: වතුර / water), හෝ "කාර්යයක් එකතු කරන්න: ..."';
+    }
+    final words = searchStarterVocab(q);
+    if (words.isNotEmpty) {
+      final v = words.first;
+      return '${v.word} (${v.reading}, ${v.romaji}) = ${v.si} / ${v.en}. '
+          'උදාහරණය: ${v.example}';
+    }
+    try {
+      final db = app.db!;
+      final now = DateTime.now();
+      final tasks = await db.list('tasks');
+      final pending = tasks.where((t) => t['status'] != 'done').length;
+      final tx = await db.list('transactions');
+      final m = summarizeFinance(tx, from: monthStart(now), to: monthEnd(now));
+      return 'දැනට online AI එකට සම්බන්ධ වෙන්න බැරි වුණා, ඒත් මම මෙතන ඉන්නවා 🌸\n'
+          'ඔබේ තත්ත්වය: ඉතිරි කාර්යයන් $pending ක්, මෙම මාසයේ ශේෂය '
+          '${formatMoney(m.balance, app.currency)}.\n'
+          'මගෙන් අසන්න පුළුවන්: "මුදල්", "කාර්යයන්", "ලේඛන", "ජපන් අධ්‍යාපනය", '
+          'ජපන් වචනයක් (වතුර/water/水), හෝ "කාර්යයක් එකතු කරන්න: ..."\n'
+          'සාමාන්‍ය ප්‍රශ්න වලට හොඳම උත්තර සඳහා Settings → ඒකාබද්ධතා තුළ '
+          'ඔබේම නොමිලේ Gemini යතුරක් දාන්න.';
+    } catch (_) {
+      return 'ආයුබෝවන්! මම Mira 🌸 අසන්න: මුදල්, කාර්යයන්, ලේඛන, '
+          'ජපන් අධ්‍යාපනය, හෝ ජපන් වචනයක්.';
+    }
   }
 }
 

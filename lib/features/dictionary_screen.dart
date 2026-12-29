@@ -7,7 +7,7 @@ import '../core/dictionary.dart';
 import '../core/integrations.dart';
 import '../core/logic.dart' show fmtDate;
 import 'stroke_practice.dart' show StrokePractice;
-import 'study_data.dart' show vocabData;
+import 'study_data.dart' show searchStarterVocab, vocabData;
 
 /// Dictionary: offline JMdict pack + online Jisho/KanjiAPI + Tatoeba
 /// examples. Search accepts kanji/kana/romaji/English/Sinhala.
@@ -72,39 +72,41 @@ class _State extends ConsumerState<DictionaryScreen> {
     });
     final db = await DictionaryDb.open();
     await db.addHistory(q);
-    var results = await db.search(q);
-    // Starter dataset fallback (with Sinhala) even without a pack.
-    if (results.isEmpty) {
-      results = vocabData
-          .where(
-            (v) =>
-                v.word.contains(q) ||
-                v.reading.contains(q) ||
-                v.romaji.contains(q.toLowerCase()) ||
-                v.en.toLowerCase().contains(q.toLowerCase()) ||
-                v.si.contains(q),
-          )
-          .map(
-            (v) => DictEntry(
-              id: 'starter:${v.word}',
-              kanjiForms: [v.word],
-              kanaForms: [v.reading],
-              romaji: v.romaji,
-              pos: [v.type],
-              glossesEn: [v.en],
-              common: true,
-              sinhala: v.si,
-              source: 'starter',
-            ),
-          )
-          .toList();
+    final dbResults = await db.search(q);
+    // Always merge starter dataset (has Sinhala meanings), even when a
+    // pack is downloaded, so Sinhala/English queries always find it.
+    final starter = searchStarterVocab(q)
+        .map(
+          (v) => DictEntry(
+            id: 'starter:${v.word}',
+            kanjiForms: [v.word],
+            kanaForms: [v.reading],
+            romaji: v.romaji,
+            pos: [v.type],
+            glossesEn: [v.en],
+            common: true,
+            sinhala: v.si,
+            source: 'starter',
+          ),
+        )
+        .toList();
+    final seen = <String>{};
+    final results = <DictEntry>[
+      for (final e in [...starter, ...dbResults])
+        if (seen.add('${e.headword}|${e.reading}')) e,
+    ];
+    if (results.isEmpty && mounted) {
+      // No local match: try online automatically instead of a dead end.
+      setState(() => _busy = false);
+      await _searchOnline();
+      return;
     }
     if (mounted) {
       setState(() {
         _results = results;
         _busy = false;
         _message = results.isEmpty
-            ? 'ප්‍රතිඵල නැත. Online සොයන්න හෝ dictionary pack එක download කරන්න.'
+            ? 'ප්‍රතිඵල නැත. වෙන වචනයක් උත්සාහ කරන්න.'
             : null;
       });
     }
@@ -192,16 +194,21 @@ class _State extends ConsumerState<DictionaryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final app = ref.watch(appStateProvider);
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
         Text(
-          'ශබ්දකෝෂය Dictionary',
-          style: Theme.of(context).textTheme.titleMedium,
+          app.l.t('dictionary'),
+          style: Theme.of(context).textTheme.headlineMedium
+              ?.copyWith(fontWeight: FontWeight.w800),
         ),
-        const Text(
-          'ජපන් වචන සියල්ලම පාහේ: JMdict offline pack එක download කළ විට '
-          'kanji/kana/romaji/English/සිංහල වලින් offline සෙවිය හැක.',
+        Text(
+          app.l.tr(
+            'සිංහල, English, ජපන් හෝ romaji වලින් සොයන්න. උදා: වතුර / water / 水 / mizu',
+            'Search in Sinhala, English, Japanese or romaji. E.g. වතුර / water / 水 / mizu',
+            'シンハラ語・英語・日本語・ローマ字で検索できます。例: වතුර / water / 水 / mizu',
+          ),
         ),
         const SizedBox(height: 8),
         Row(
@@ -219,7 +226,7 @@ class _State extends ConsumerState<DictionaryScreen> {
             const SizedBox(width: 8),
             FilledButton(
               onPressed: _busy ? null : _searchOffline,
-              child: const Text('සොයන්න'),
+              child: Text(app.l.t('search')),
             ),
           ],
         ),

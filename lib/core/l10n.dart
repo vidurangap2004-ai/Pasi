@@ -10,6 +10,13 @@ class L10n {
       _strings['en']?[key] ??
       key;
 
+  /// Inline trilingual string: pick by current language.
+  String tr(String si, String en, String ja) => lang == 'en'
+      ? en
+      : lang == 'ja'
+      ? ja
+      : si;
+
   static const languages = {'si': 'සිංහල', 'en': 'English', 'ja': '日本語'};
 
   static const _strings = <String, Map<String, String>>{
@@ -73,6 +80,13 @@ class L10n {
       'customize': 'අභිරුචිකරණය',
       'estimate': 'ඇස්තමේන්තුව',
       'actual': 'සැබෑ',
+      'games': 'ක්‍රීඩා',
+      'dictionary': 'ශබ්දකෝෂය',
+      'quickAdd': 'ඉක්මනින් එකතු කරන්න',
+      'task': 'කාර්යය',
+      'feed': 'මගේ Feed එක',
+      'allModules': 'සියලුම කොටස්',
+      'tapToOpen': 'ඔබලා විවෘත කරන්න',
     },
     'en': {
       'appName': 'MyLife OS',
@@ -134,6 +148,13 @@ class L10n {
       'customize': 'Customize',
       'estimate': 'Estimate',
       'actual': 'Actual',
+      'games': 'Games',
+      'dictionary': 'Dictionary',
+      'quickAdd': 'Quick add',
+      'task': 'Task',
+      'feed': 'My Feed',
+      'allModules': 'All sections',
+      'tapToOpen': 'Tap to open',
     },
     'ja': {
       'appName': 'MyLife OS',
@@ -195,6 +216,13 @@ class L10n {
       'customize': 'カスタマイズ',
       'estimate': '見積もり',
       'actual': '実績',
+      'games': 'ゲーム',
+      'dictionary': '辞書',
+      'quickAdd': 'クイック追加',
+      'task': 'タスク',
+      'feed': 'マイフィード',
+      'allModules': 'すべてのセクション',
+      'tapToOpen': 'タップして開く',
     },
   };
 }

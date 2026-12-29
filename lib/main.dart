@@ -1,5 +1,7 @@
 import 'dart:async';
 
+// ignore: deprecated_member_use
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/local_auth.dart';
@@ -102,17 +104,8 @@ class _AppState extends ConsumerState<MyLifeApp> {
       title: 'MyLife OS',
       debugShowCheckedModeBanner: false,
       themeMode: app.themeMode,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: seed),
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: seed,
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-      ),
+      theme: _iosTheme(seed, Brightness.light),
+      darkTheme: _iosTheme(seed, Brightness.dark),
       builder: (context, child) {
         final scale = app.settings['large_font'] == 'true' ? 1.25 : 1.0;
         return MediaQuery(
@@ -128,6 +121,115 @@ class _AppState extends ConsumerState<MyLifeApp> {
           : const Shell(),
     );
   }
+}
+
+ThemeData _iosTheme(Color seed, Brightness brightness) {
+  final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+  final dark = brightness == Brightness.dark;
+  final groupedBg = dark ? const Color(0xFF000000) : const Color(0xFFF2F2F7);
+  final cardBg = dark ? const Color(0xFF1C1C1E) : Colors.white;
+  final radius = BorderRadius.circular(18);
+  return ThemeData(
+    colorScheme: scheme,
+    useMaterial3: true,
+    scaffoldBackgroundColor: groupedBg,
+    visualDensity: VisualDensity.standard,
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+      },
+    ),
+    appBarTheme: AppBarTheme(
+      backgroundColor: groupedBg,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      centerTitle: false,
+      titleTextStyle: TextStyle(
+        color: scheme.onSurface,
+        fontSize: 22,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.4,
+      ),
+    ),
+    cardTheme: CardThemeData(
+      color: cardBg,
+      elevation: 0,
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      clipBehavior: Clip.antiAlias,
+    ),
+    listTileTheme: const ListTileThemeData(
+      minTileHeight: 56,
+      contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(14)),
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(64, 50),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(64, 50),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(minimumSize: const Size(64, 48)),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: cardBg,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: scheme.outlineVariant),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: scheme.outlineVariant),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      height: 72,
+      backgroundColor: cardBg,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      indicatorShape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+      ),
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (states) => TextStyle(
+          fontSize: 12,
+          fontWeight: states.contains(WidgetState.selected)
+              ? FontWeight.w700
+              : FontWeight.w500,
+        ),
+      ),
+    ),
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+    ),
+    dialogTheme: DialogThemeData(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      showDragHandle: true,
+    ),
+    dividerTheme: DividerThemeData(color: scheme.outlineVariant, space: 1),
+  );
 }
 
 class Shell extends ConsumerStatefulWidget {
@@ -314,22 +416,22 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
           children: [
             ListTile(
               leading: const Icon(Icons.task),
-              title: const Text('කාර්යයක් Task'),
+              title: Text(app.l.t('task')),
               onTap: () => Navigator.pop(ctx, 'task'),
             ),
             ListTile(
               leading: const Icon(Icons.payments),
-              title: const Text('වියදමක් Expense'),
+              title: Text(app.l.t('expense')),
               onTap: () => Navigator.pop(ctx, 'expense'),
             ),
             ListTile(
               leading: const Icon(Icons.work),
-              title: const Text('වැඩ මුරය Shift (Work module)'),
+              title: Text(app.l.tr('වැඩ මුරය', 'Work shift', '仕事のシフト')),
               onTap: () => Navigator.pop(ctx, 'shift'),
             ),
             ListTile(
               leading: const Icon(Icons.school),
-              title: const Text('ජපන් අධ්‍යාපනය Study'),
+              title: Text(app.l.t('study')),
               onTap: () => Navigator.pop(ctx, 'study'),
             ),
           ],
@@ -350,14 +452,18 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(choice == 'task' ? 'නව කාර්යය' : 'නව වියදම'),
+        title: Text(
+          choice == 'task'
+              ? app.l.tr('නව කාර්යය', 'New task', '新しいタスク')
+              : app.l.tr('නව වියදම', 'New expense', '新しい支出'),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: titleCtrl,
               autofocus: true,
-              decoration: const InputDecoration(labelText: 'මාතෘකාව Title'),
+              decoration: InputDecoration(labelText: app.l.t('title')),
             ),
             if (choice == 'expense')
               TextField(
@@ -372,11 +478,11 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('අවලංගු කරන්න'),
+            child: Text(app.l.t('cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('සුරකින්න'),
+            child: Text(app.l.t('save')),
           ),
         ],
       ),
@@ -446,27 +552,17 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
     return Scaffold(
       appBar: AppBar(
         actions: [
-          const LanguageSwitcher(),
-          IconButton(
-            icon: const Icon(Icons.dynamic_feed),
-            tooltip: 'MyLife Feed',
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => FeedScreen(goTo: _go)),
-            ),
-          ),
+          const LanguageSwitcher(compact: true),
           IconButton(
             icon: const Icon(Icons.search),
-            tooltip: 'සියල්ල සොයන්න Global search',
+            tooltip: app.l.t('search'),
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => GlobalSearchScreen(goTo: _go)),
             ),
           ),
         ],
-        title: Text(
-          'MyLife OS · ${app.l.t(_index == -1 ? 'more' : modules[_index].key)}',
-        ),
+        title: Text(app.l.t(_index == -1 ? 'more' : modules[_index].key)),
       ),
       drawer: Drawer(
         child: ListView(
@@ -500,7 +596,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       ),
       body: _index == -1 ? _MoreGrid(goTo: _go) : modules[_index].builder(_go),
       floatingActionButton: FloatingActionButton(
-        tooltip: 'ඉක්මන් එකතු කිරීම Quick add',
+        tooltip: app.l.t('quickAdd'),
         onPressed: () => _quickAdd(context, app),
         child: const Icon(Icons.add),
       ),
@@ -543,62 +639,75 @@ class _MoreGrid extends ConsumerWidget {
       ...modules.asMap().entries.where((e) => pinned.contains(e.value.key)),
       ...modules.asMap().entries.where((e) => !pinned.contains(e.value.key)),
     ];
-    return Column(
+    final scheme = Theme.of(context).colorScheme;
+    Widget row({
+      required IconData icon,
+      required String title,
+      required VoidCallback onTap,
+      VoidCallback? onLongPress,
+      bool pinnedRow = false,
+    }) {
+      return Card(
+        child: ListTile(
+          minTileHeight: 64,
+          leading: CircleAvatar(
+            radius: 22,
+            backgroundColor: scheme.primaryContainer,
+            child: Icon(icon, color: scheme.onPrimaryContainer),
+          ),
+          title: Text(
+            title,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+          ),
+          subtitle: Text(app.l.t('tapToOpen')),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (pinnedRow) const Icon(Icons.push_pin, size: 18),
+              const Icon(Icons.chevron_right),
+            ],
+          ),
+          onTap: onTap,
+          onLongPress: onLongPress,
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.only(top: 8, bottom: 96),
       children: [
-        const Padding(
-          padding: EdgeInsets.all(8),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
           child: Text(
-            'දිගු වේලාවක් ඔබා pin කරන්න Long-press to pin favorites',
-            style: TextStyle(fontSize: 12),
+            app.l.t('allModules'),
+            style: Theme.of(context).textTheme.headlineMedium
+                ?.copyWith(fontWeight: FontWeight.w800),
           ),
         ),
-        Expanded(
-          child: GridView.builder(
-            padding: const EdgeInsets.all(16),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-            ),
-            itemCount: order.length,
-            itemBuilder: (context, idx) {
-              final i = order[idx].key;
-              final isPinned = pinned.contains(modules[i].key);
-              return Card(
-                child: InkWell(
-                  onTap: () => goTo(i),
-                  onLongPress: () async {
-                    final next = {...pinned};
-                    if (isPinned) {
-                      next.remove(modules[i].key);
-                    } else {
-                      next.add(modules[i].key);
-                    }
-                    await app.setSetting('pinned_modules', next.join(','));
-                  },
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        isPinned ? Icons.push_pin : modules[i].icon,
-                        size: 36,
-                      ),
-                      const SizedBox(height: 8),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Text(
-                          app.l.t(modules[i].key),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
+        row(
+          icon: Icons.dynamic_feed,
+          title: app.l.t('feed'),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => FeedScreen(goTo: goTo)),
+          ),
+        ),
+        for (final entry in order)
+          row(
+            icon: entry.value.icon,
+            title: app.l.t(entry.value.key),
+            pinnedRow: pinned.contains(entry.value.key),
+            onTap: () => goTo(entry.key),
+            onLongPress: () async {
+              final next = {...pinned};
+              if (pinned.contains(entry.value.key)) {
+                next.remove(entry.value.key);
+              } else {
+                next.add(entry.value.key);
+              }
+              await app.setSetting('pinned_modules', next.join(','));
             },
           ),
-        ),
       ],
     );
   }

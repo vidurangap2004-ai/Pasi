@@ -100,7 +100,7 @@ Future<Map<String, Object?>> _postJson(
           headers: {'Content-Type': 'application/json', ...?headers},
           body: jsonEncode(body),
         )
-        .timeout(const Duration(seconds: 45));
+        .timeout(const Duration(seconds: 25));
   } on TimeoutException {
     throw IntegrationException('Network timeout / ජාලය ප්‍රමාදයි.');
   } catch (e) {
@@ -510,7 +510,12 @@ String parseOpenAiText(Map<String, Object?> json) {
   final choices = (json['choices'] as List?) ?? const [];
   if (choices.isEmpty) throw IntegrationException('Empty AI response');
   final msg = ((choices.first as Map)['message'] as Map?) ?? const {};
-  final text = '${msg['content'] ?? ''}'.trim();
+  final raw = msg['content'];
+  final text =
+      (raw is List
+              ? raw.map((e) => e is Map ? '${e['text'] ?? ''}' : '$e').join()
+              : '${raw ?? ''}')
+          .trim();
   if (text.isEmpty) throw IntegrationException('Empty AI response');
   return text;
 }

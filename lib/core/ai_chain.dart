@@ -65,8 +65,8 @@ class AiChain {
         final seconds = retry != null && retry > 0
             ? retry
             : (e.statusCode == 402 || e.statusCode == 429)
-            ? 3600
-            : 300;
+            ? 600
+            : 120;
         final until = _now()
             .add(Duration(seconds: seconds))
             .millisecondsSinceEpoch;
@@ -75,7 +75,7 @@ class AiChain {
         continue;
       } catch (_) {
         final until = _now()
-            .add(const Duration(minutes: 5))
+            .add(const Duration(minutes: 2))
             .millisecondsSinceEpoch;
         cooldowns[attempt.id] = until;
         await saveCooldown(attempt.id, until);
@@ -95,4 +95,24 @@ List<String> orderByPriority(List<String> allIds, String? savedPriority) {
       .where(allIds.contains)
       .toList();
   return [...saved, ...allIds.where((id) => !saved.contains(id))];
+}
+
+/// Guaranteed visible answer when every online provider fails.
+/// Pure function so it is unit-testable with fake clients.
+Future<AiChainResult> askWithFallback(
+  AiChain chain,
+  List<AiAttempt> attempts, {
+  required Future<String> Function() onDevice,
+}) async {
+  final result = await chain.ask(attempts);
+  if (result != null) return result;
+  final text = await onDevice();
+  return AiChainResult(
+    text.trim().isEmpty
+        ? 'සමාවෙන්න, දැන් උත්තර දෙන්න බැරි වුණා. නැවත උත්සාහ කරන්න.'
+        : text,
+    'on_device',
+    'දුරකථනය තුළ On-device',
+    attempts.map((a) => a.id).toList(),
+  );
 }
