@@ -577,6 +577,7 @@ class _WeatherCardState extends ConsumerState<WeatherCard> {
       await app.setSetting(
         'weather_cache',
         '${w.city}|${w.temperatureC}|${w.weatherCode}|${w.rainChancePercent ?? ''}|${w.observedAt}',
+        notify: false,
       );
       if (mounted) {
         setState(() {

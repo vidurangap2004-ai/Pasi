@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -25,8 +26,10 @@ class AppState extends ChangeNotifier {
 
   Future<void> init() async {
     try {
-      db = await AppDb.open();
-      settings = await db!.allSettings();
+      // Never hang startup: if the DB cannot open within 5 seconds,
+      // continue with defaults and surface the error instead of spinning.
+      db = await AppDb.open().timeout(const Duration(seconds: 5));
+      settings = await db!.allSettings().timeout(const Duration(seconds: 5));
       if (!settings.containsKey('language')) {
         await db!.setSetting('language', 'si');
         settings['language'] = 'si';
@@ -42,9 +45,14 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setSetting(String key, String value) async {
+  Future<void> setSetting(
+    String key,
+    String value, {
+    bool notify = true,
+  }) async {
+    final changed = settings[key] != value;
     settings[key] = value;
-    bump(); // update UI instantly, persist after
+    if (notify && changed) bump(); // update UI instantly, persist after
     await db?.setSetting(key, value);
   }
 

@@ -12,6 +12,16 @@ void main() {
     expect(find.byType(Scaffold), findsWidgets);
   });
 
+  testWidgets('home appears even if database init fails', (tester) async {
+    // No sqflite plugin in test env: init must finish (ready=true) via
+    // error/timeout path and show error screen with Continue, not spin.
+    await tester.pumpWidget(const ProviderScope(child: MyLifeApp()));
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(Scaffold), findsWidgets);
+  });
+
   test('17 modules are registered', () {
     expect(modules.length, 17);
     expect(modules.map((m) => m.key).toSet().length, 17);

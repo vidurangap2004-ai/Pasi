@@ -33,7 +33,7 @@ class DashboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final app = ref.watch(appStateProvider);
-    final db = app.db!;
+    final db = app.db;
     final now = DateTime.now();
     final greeting = now.hour < 12
         ? app.l.t('greetingMorning')
@@ -60,8 +60,11 @@ class DashboardScreen extends ConsumerWidget {
 
     return Scaffold(
       body: FutureBuilder<Map<String, Object?>>(
-        key: ValueKey(app.revision),
+        // No revision key: keying by revision recreated the whole subtree
+        // (incl. WeatherCard) on every setting change, causing an endless
+        // reload/spinner loop. Data refreshes on navigation instead.
         future: () async {
+          if (db == null) return <String, Object?>{};
           final tasks = await db.list('tasks');
           final tx = await db.list('transactions');
           final shifts = await db.list('work_shifts', orderBy: 'start_at ASC');
@@ -92,13 +95,15 @@ class DashboardScreen extends ConsumerWidget {
             'purchases': purchases,
             'alarms': alarms,
           };
-        }(),
+        }().timeout(const Duration(seconds: 5), onTimeout: () => <String, Object?>{}),
         builder: (context, snap) {
-          if (!snap.hasData) {
+          if (!snap.hasData && !snap.hasError) {
             return const Center(child: CircularProgressIndicator());
           }
-          final d = snap.data!;
-          final tasks = (d['tasks'] as List).cast<Map<String, Object?>>();
+          final d = snap.data ?? <String, Object?>{};
+          List<Map<String, Object?>> rows(String k) =>
+              ((d[k] as List?) ?? const []).cast<Map<String, Object?>>();
+          final tasks = rows('tasks');
           final pending = tasks.where((t) => t['status'] != 'done').toList();
           final todayTasks = pending.where((t) {
             final due = DateTime.tryParse(
@@ -106,28 +111,28 @@ class DashboardScreen extends ConsumerWidget {
             );
             return due != null && isSameDay(due, now);
           }).toList();
-          final tx = (d['tx'] as List).cast<Map<String, Object?>>();
+          final tx = rows('tx');
           final month = summarizeFinance(
             tx,
             from: monthStart(now),
             to: monthEnd(now),
           );
-          final shifts = (d['shifts'] as List).cast<Map<String, Object?>>();
+          final shifts = rows('shifts');
           final nextShift = shifts.where((s) {
             final st = DateTime.tryParse('${s['start_at'] ?? ''}');
             return st != null && st.isAfter(now);
           }).firstOrNull;
-          final docs = (d['docs'] as List).cast<Map<String, Object?>>();
+          final docs = rows('docs');
           final expiring = docs.where((doc) {
             final e = DateTime.tryParse('${doc['expiry_date'] ?? ''}');
             return e != null && daysUntil(e, now) <= 90;
           }).toList();
-          final progress = (d['progress'] as List).cast<Map<String, Object?>>();
+          final progress = rows('progress');
           final dueReviews = progress.where((p) {
             final n = DateTime.tryParse('${p['next_review'] ?? ''}');
             return n == null || !n.isAfter(now);
           }).length;
-          final habits = (d['habits'] as List).cast<Map<String, Object?>>();
+          final habits = rows('habits');
           final habitsDone = habits.where((h) => h['status'] == 'done').length;
           final summary = _dailySummary(
             app,
@@ -165,7 +170,7 @@ class DashboardScreen extends ConsumerWidget {
                   ),
                 );
               case 'worldclock':
-                final nextAlarms = (d['alarms'] as List)
+                final nextAlarms = rows('alarms')
                     .cast<Map<String, Object?>>()
                     .where((a) => a['status'] == 'enabled')
                     .toList();
@@ -188,12 +193,12 @@ class DashboardScreen extends ConsumerWidget {
                     .toSet();
                 final suggestions = buildSuggestions(
                   transactions: tx,
-                  budgets: (d['budgets'] as List).cast<Map<String, Object?>>(),
-                  bills: (d['bills'] as List).cast<Map<String, Object?>>(),
-                  pantry: (d['pantry'] as List).cast<Map<String, Object?>>(),
-                  shopping: (d['shopping'] as List)
+                  budgets: rows('budgets'),
+                  bills: rows('bills'),
+                  pantry: rows('pantry'),
+                  shopping: rows('shopping')
                       .cast<Map<String, Object?>>(),
-                  purchases: (d['purchases'] as List)
+                  purchases: rows('purchases')
                       .cast<Map<String, Object?>>(),
                   studyProgress: progress,
                   currency: app.currency,
@@ -235,7 +240,7 @@ class DashboardScreen extends ConsumerWidget {
                                     if (sug.action.startsWith(
                                       'add_shopping:',
                                     )) {
-                                      await db.insert('shopping_items', {
+                                      await db?.insert('shopping_items', {
                                         'title': sug.action.substring(13),
                                         'category': 'Food',
                                         'status': 'to buy',
@@ -278,13 +283,13 @@ class DashboardScreen extends ConsumerWidget {
                 );
                 final insights = smartInsights(
                   transactions: tx,
-                  budgets: (d['budgets'] as List).cast<Map<String, Object?>>(),
-                  bills: (d['bills'] as List).cast<Map<String, Object?>>(),
+                  budgets: rows('budgets'),
+                  bills: rows('bills'),
                   documents: docs,
                   studyProgress: progress,
                   habits: habits,
                   shifts: shifts,
-                  routes: (d['routes'] as List).cast<Map<String, Object?>>(),
+                  routes: rows('routes'),
                   currency: app.currency,
                   rainChancePercent: rainParts.length == 5
                       ? int.tryParse(rainParts[3])

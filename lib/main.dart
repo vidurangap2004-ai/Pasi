@@ -82,6 +82,7 @@ class MyLifeApp extends ConsumerStatefulWidget {
 }
 
 class _AppState extends ConsumerState<MyLifeApp> {
+  bool _continued = false;
   @override
   void initState() {
     super.initState();
@@ -92,7 +93,13 @@ class _AppState extends ConsumerState<MyLifeApp> {
           appState.settings['reminder_sound'] != 'false';
       NotificationService.reminderVibration =
           appState.settings['reminder_vibration'] != 'false';
-      await NotificationService.init();
+      // Fire-and-forget: notifications must never block startup.
+      unawaited(
+        NotificationService.init().timeout(
+          const Duration(seconds: 5),
+          onTimeout: () => false,
+        ),
+      );
     });
   }
 
@@ -116,8 +123,43 @@ class _AppState extends ConsumerState<MyLifeApp> {
       },
       home: !app.ready
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-          : app.error != null
-          ? Scaffold(body: Center(child: Text('Database error: ${app.error}')))
+          : app.error != null && !_continued
+          ? Scaffold(
+              body: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.warning_amber, size: 56),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'දත්ත විවෘත කිරීමේදී ගැටලුවක් ආවා. ඔබේ දත්ත ආරක්ෂිතයි.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 17),
+                      ),
+                      const SizedBox(height: 8),
+                      Text('${app.error}', textAlign: TextAlign.center),
+                      const SizedBox(height: 24),
+                      FilledButton(
+                        onPressed: () async {
+                          app.error = null;
+                          app.ready = false;
+                          app.bump();
+                          await app.init();
+                        },
+                        child: const Text('නැවත උත්සාහ කරන්න Retry'),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        onPressed: () => setState(() => _continued = true),
+                        child: const Text('ඉදිරියට යන්න Continue'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
           : const Shell(),
     );
   }
