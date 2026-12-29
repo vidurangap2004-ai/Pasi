@@ -1,28 +1,19 @@
-/// Sinhala-first localization. Sinhala is the default UI language;
-/// English and Japanese are selectable in Settings. Missing keys fall back
-/// to Sinhala, then English.
+/// English-only interface (user decision 2026-12-29): every button,
+/// menu, label, tour and transport text is always English, whatever
+/// language was saved before. The AI chat still replies in the
+/// language the user writes in (Sinhala), and dictionary/translation
+/// keep Sinhala/Japanese support — those do not use this class for
+/// content, only for UI labels.
 class L10n {
-  L10n(String lang)
-    : lang = switch (lang.toLowerCase().split(RegExp('[-_]')).first) {
-        'en' => 'en',
-        'ja' => 'ja',
-        _ => 'si',
-      };
-  final String lang; // 'si' | 'en' | 'ja'
-  String t(String key) =>
-      _strings[lang]?[key] ??
-      _strings['si']?[key] ??
-      _strings['en']?[key] ??
-      key;
+  L10n([String? ignored]) : lang = 'en';
+  final String lang; // always 'en' (English-only interface)
+  String t(String key) => _strings['en']?[key] ?? key;
 
-  /// Inline trilingual string: pick by current language.
-  String tr(String si, String en, String ja) => lang == 'en'
-      ? en
-      : lang == 'ja'
-      ? ja
-      : si;
+  /// Inline trilingual string: UI always shows the English text.
+  /// (si/ja kept in call sites so dictionary/AI content is untouched.)
+  String tr(String si, String en, String ja) => en;
 
-  static const languages = {'si': 'සිංහල', 'en': 'English', 'ja': '日本語'};
+  static const languages = {'en': 'English'};
 
   static const _strings = <String, Map<String, String>>{
     'si': {

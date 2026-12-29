@@ -312,43 +312,18 @@ class _TypewriterState extends State<TypewriterText> {
   }
 }
 
-/// Language switcher: සිංහල | English | 日本語, instant + persisted.
-class LanguageSwitcher extends ConsumerWidget {
+/// Language switcher removed: the interface is always English
+/// (user decision 2026-12-29). Kept as a no-op so old call sites
+/// stay harmless. AI chat still replies in the user's language.
+class LanguageSwitcher extends StatelessWidget {
   const LanguageSwitcher({super.key, this.compact = false});
   final bool compact;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final app = ref.watch(appStateProvider);
-    return SegmentedButton<String>(
-      showSelectedIcon: false,
-      style: ButtonStyle(
-        visualDensity: VisualDensity.compact,
-        tapTargetSize: MaterialTapTargetSize.padded,
-        minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
-        padding: const WidgetStatePropertyAll(
-          EdgeInsets.symmetric(horizontal: 10),
-        ),
-        textStyle: const WidgetStatePropertyAll(
-          TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-        ),
-      ),
-      segments: [
-        ButtonSegment(value: 'si', label: Text(compact ? 'සිං' : 'සිංහල')),
-        const ButtonSegment(value: 'en', label: Text('EN')),
-        ButtonSegment(value: 'ja', label: Text(compact ? '日本' : '日本語')),
-      ],
-      selected: {
-        ['si', 'en', 'ja'].contains(app.language) ? app.language : 'si',
-      },
-      onSelectionChanged: (selection) =>
-          app.setSetting('language', selection.first),
-    );
-  }
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
 // ---------------------------------------------------------------------------
-// Guided tour — English ONLY, whatever the UI language is set to.
-// (The LanguageSwitcher above stays for the app shell and Settings.)
+// Guided tour — English ONLY, like the whole interface.
 // ---------------------------------------------------------------------------
 const _tourLime = Color(0xFFB8F135);
 const _tourLimeDeep = Color(0xFF4D7C0F);
@@ -406,7 +381,7 @@ const _tourSteps = <_TourStep>[
   _TourStep(
     Icons.settings,
     'Settings & Permissions',
-    'Language, free services and backup — permissions are only '
+    'Free services, backup and Report a problem — permissions are only '
         'asked when they are needed. Ready? Let\'s go!',
   ),
 ];

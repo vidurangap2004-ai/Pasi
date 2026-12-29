@@ -6,6 +6,7 @@ import '../core/app_state.dart';
 import '../core/dictionary.dart';
 import '../core/integrations.dart';
 import '../core/logic.dart' show fmtDate;
+import 'report_problem.dart' show controlCenterFor;
 import 'stroke_practice.dart' show StrokePractice;
 import 'study_data.dart' show searchStarterVocab, vocabData;
 
@@ -471,14 +472,14 @@ class _DetailState extends ConsumerState<_WordDetail> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Flashcards වලට එක් කරන ලදී / Added to flashcards'),
+          content: Text('Added to flashcards ✓'),
         ),
       );
     }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('සුරකින්න බැරි වුණා / Could not save: $e')),
+          SnackBar(content: Text('Could not save: $e')),
         );
       }
     }
@@ -488,12 +489,18 @@ class _DetailState extends ConsumerState<_WordDetail> {
     if (_aiBusy) return;
     setState(() {
       _aiBusy = true;
-      _message = 'AI පරිවර්තනය කරමින්…';
+      _message = 'Translating with AI…';
     });
     try {
-      final text = await FreeAiService.pollinations(
-        'Translate this English dictionary meaning to Sinhala only, '
-        'short: ${widget.entry.glossesEn.join('; ')}',
+      // Translation goes through the Control Center (timeout/retry/log).
+      final text = await controlCenterFor(
+        ref.read(appStateProvider),
+      ).runNetwork(
+        'translation',
+        () => FreeAiService.pollinations(
+          'Translate this English dictionary meaning to Sinhala only, '
+          'short: ${widget.entry.glossesEn.join('; ')}',
+        ),
       );
       if (mounted) {
         setState(() {
@@ -504,7 +511,7 @@ class _DetailState extends ConsumerState<_WordDetail> {
     } on IntegrationException catch (e) {
       if (mounted) setState(() => _message = e.message);
     } catch (_) {
-      if (mounted) setState(() => _message = 'AI පරිවර්තනය අසාර්ථකයි.');
+      if (mounted) setState(() => _message = 'AI translation failed. Tap Retry.');
     } finally {
       if (mounted) setState(() => _aiBusy = false);
     }

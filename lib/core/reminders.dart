@@ -40,7 +40,7 @@ class FinanceReminders {
           attempted++;
           final ok = await NotificationService.schedule(
             id: _billBase + (b['id'] as int) * 10 + daysBefore,
-            title: 'බිල්පත ගෙවන්න Bill due: ${b['title']}',
+            title: 'Bill due: ${b['title']}',
             body:
                 '${formatMoney((b['amount'] as num?)?.toDouble() ?? 0, app.currency)} · ${fmtDate(due)}',
             when: when,
@@ -59,8 +59,8 @@ class FinanceReminders {
       attempted++;
       if (await NotificationService.schedule(
         id: _monthlyId,
-        title: 'මාසික වාර්තාව Monthly report',
-        body: 'Finance → Report tab එකෙන් PDF වාර්තාව සාදන්න.',
+        title: 'Monthly report',
+        body: 'Create the PDF report from Finance → Report tab.',
         when: when,
       )) {
         scheduled++;
@@ -76,8 +76,8 @@ class FinanceReminders {
       attempted++;
       if (await NotificationService.schedule(
         id: _salaryId,
-        title: 'වැටුප් දිනය Salary day',
-        body: 'වැටුප ලැබුණාදැයි පරීක්ෂා කර Finance හි සටහන් කරන්න.',
+        title: 'Salary day',
+        body: 'Check if your salary arrived and record it in Finance.',
         when: when,
       )) {
         scheduled++;
@@ -107,8 +107,8 @@ class FinanceReminders {
       await NotificationService.showNow(
         id: _budgetBase + category.hashCode.abs() % 10000,
         title: pct >= 100
-            ? '⚠️ අයවැය ඉක්මවා ඇත Over budget: $category'
-            : '⚠️ අයවැයෙන් ${pct.round()}% ක් භාවිතායි: $category',
+            ? '⚠️ Over budget: $category'
+            : '⚠️ ${pct.round()}% of budget used: $category',
         body:
             'වියදම ${formatMoney(c.spent, app.currency)} / ${formatMoney(c.limit!, app.currency)} · '
             'ඉතිරිය ${formatMoney(c.remaining!, app.currency)}',

@@ -73,7 +73,7 @@ void main() {
     addTearDown(container.dispose);
     final app = container.read(appStateProvider);
     app.settings = {
-      'language': 'si',
+      'language': 'en',
       'currency': 'JPY',
       'theme': 'dark',
       'onboarding_done': 'true',
@@ -89,7 +89,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(NavigationBar), findsOneWidget);
     // Go to Planner via bottom nav (label appears in nav + maybe appbar).
-    await tester.tap(find.text('සැලසුම්කරු').last);
+    await tester.tap(find.text('Planner').last);
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byIcon(Icons.arrow_back), findsOneWidget);
     // System back: returns to dashboard, app does not exit.
@@ -97,13 +97,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.byIcon(Icons.arrow_back), findsNothing);
-    // Language switch updates labels instantly.
-    await tester.tap(find.text('EN'));
-    await tester.pump(const Duration(milliseconds: 500));
+    // English-only interface: labels are English, no language switcher.
     expect(find.text('Dashboard'), findsWidgets);
-    await tester.tap(find.text('සිං'));
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('මුල් පිටුව'), findsWidgets);
+    expect(find.text('සිං'), findsNothing);
+    expect(find.text('EN'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

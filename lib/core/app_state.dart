@@ -14,8 +14,10 @@ class AppState extends ChangeNotifier {
   String? error;
   int revision = 0;
 
-  L10n get l => L10n(settings['language'] ?? 'si'); // Sinhala default
-  String get language => settings['language'] ?? 'si';
+  L10n get l => L10n(); // English-only interface
+  /// Interface language: always English (user decision).
+  /// AI chat reply language is detected from the user's message.
+  String get language => 'en';
   String get currency => settings['currency'] ?? 'JPY';
   String get profileName => settings['profile_name'] ?? 'Viduranga';
   // Dark is the default look for new users; a saved choice (including
@@ -32,9 +34,16 @@ class AppState extends ChangeNotifier {
       // continue with defaults and surface the error instead of spinning.
       db = await AppDb.open().timeout(const Duration(seconds: 5));
       settings = await db!.allSettings().timeout(const Duration(seconds: 5));
-      if (!settings.containsKey('language')) {
-        await db!.setSetting('language', 'si');
-        settings['language'] = 'si';
+      // English-only interface: normalise any older saved language.
+      if (settings['language'] != 'en') {
+        await db!.setSetting('language', 'en');
+        settings['language'] = 'en';
+      }
+      // Auto error reports: ON by default (user permission 2026-12-29),
+      // can be turned off in Settings. No personal data is included.
+      if (!settings.containsKey('auto_error_report')) {
+        await db!.setSetting('auto_error_report', 'true');
+        settings['auto_error_report'] = 'true';
       }
       if (!settings.containsKey('currency')) {
         await db!.setSetting('currency', 'JPY');
@@ -49,7 +58,8 @@ class AppState extends ChangeNotifier {
       error = '$e';
       // Keep usable in-memory defaults even when the DB failed to open,
       // so screens never see a half-initialised state.
-      settings.putIfAbsent('language', () => 'si');
+      settings['language'] = 'en';
+      settings.putIfAbsent('auto_error_report', () => 'true');
       settings.putIfAbsent('currency', () => 'JPY');
       settings.putIfAbsent('theme', () => 'dark');
     }

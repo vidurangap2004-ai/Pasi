@@ -8,7 +8,9 @@ import '../core/app_state.dart';
 import '../core/logic.dart';
 import '../core/smart.dart';
 import 'integrations_screen.dart' show WeatherCard;
-import '../core/suggestions.dart';
+import '../core/control_center.dart';
+import '../core/integrations.dart' show CurrencyService;
+import 'report_problem.dart';
 import 'clock_alarm.dart' show WorldClockCard;
 import 'generic_module.dart' show confirmDialog;
 
@@ -43,6 +45,83 @@ class DashboardScreen extends ConsumerStatefulWidget {
 class _DashboardState extends ConsumerState<DashboardScreen> {
   Future<Map<String, Object?>>? _future;
   int _loadedRevision = -1;
+  Future<CcHealthReport>? _health;
+
+  /// Control Center startup health check (DB / internet / AI).
+  /// Runs once; only shown on the dashboard when something needs
+  /// attention, with Retry + Report a problem.
+  Future<CcHealthReport> _checkHealth(AppState app) {
+    final aiOn = app.settings['ai_pollinations_enabled'] != 'false' ||
+        app.settings['ai_llm7_enabled'] != 'false';
+    return controlCenterFor(app).healthCheck(
+      databaseOk: app.db != null && app.error == null,
+      networkProbe: () async {
+        await CurrencyService.fetchJpyRates();
+        return true;
+      },
+      aiAvailable: aiOn,
+      aiDetail: aiOn ? 'App AI chat is ready (free providers + on-device).' : '',
+    );
+  }
+
+  Widget _healthCard(AppState app) {
+    _health ??= _checkHealth(app);
+    return FutureBuilder<CcHealthReport>(
+      future: _health,
+      builder: (context, snap) {
+        final report = snap.data;
+        if (report == null || !report.needsAttention) {
+          return const SizedBox.shrink();
+        }
+        final cs = Theme.of(context).colorScheme;
+        return Card(
+          margin: const EdgeInsets.only(bottom: 12),
+          color: report.hasProblem ? cs.errorContainer : null,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.health_and_safety_outlined),
+                    SizedBox(width: 8),
+                    Text(
+                      'App health check',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                for (final item in report.items)
+                  if (item.status != CcHealthStatus.ok)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text('• ${item.label}: ${item.detail}'),
+                    ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: const Text('Retry check'),
+                      onPressed: () =>
+                          setState(() => _health = _checkHealth(app)),
+                    ),
+                    const ReportProblemButton(),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   Future<Map<String, Object?>> _load(AppState app) async {
     final db = app.db;
@@ -285,10 +364,8 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                   ],
                 );
               case 'suggestions':
-                final dismissed = (app.settings['dismissed_suggestions'] ?? '')
-                    .split(',')
-                    .toSet();
-                final suggestions = buildSuggestions(
+                final cc = controlCenterFor(app);
+                final suggestions = cc.suggestions(
                   transactions: tx,
                   budgets: rows('budgets'),
                   bills: rows('bills'),
@@ -296,8 +373,10 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                   shopping: rows('shopping').cast<Map<String, Object?>>(),
                   purchases: rows('purchases').cast<Map<String, Object?>>(),
                   studyProgress: progress,
+                  tasks: tasks,
+                  habits: habits,
                   currency: app.currency,
-                ).where((x) => !dismissed.contains(x.id)).toList();
+                );
                 if (suggestions.isEmpty) return const SizedBox.shrink();
                 return Card(
                   margin: const EdgeInsets.only(bottom: 12),
@@ -321,7 +400,11 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                               style: const TextStyle(fontSize: 20),
                             ),
                             title: Text(sug.title),
-                            subtitle: Text(sug.body),
+                            subtitle: Text(
+                              sug.reason.isEmpty
+                                  ? sug.body
+                                  : '${sug.body}\n${sug.reason}',
+                            ),
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -365,11 +448,10 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                                     '閉じる',
                                   ),
                                   onPressed: () async {
-                                    final next = {...dismissed, sug.id};
-                                    await app.setSetting(
-                                      'dismissed_suggestions',
-                                      next.join(','),
-                                    );
+                                    // Dismiss learns: Control Center
+                                    // remembers and stops showing it.
+                                    await cc.dismissSuggestion(sug.id);
+                                    app.bump();
                                   },
                                 ),
                               ],
@@ -526,6 +608,7 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      _healthCard(app),
                       RepaintBoundary(
                         child: _heroCard(
                           context,
@@ -618,6 +701,12 @@ class _DashboardState extends ConsumerState<DashboardScreen> {
                         Icons.tune,
                         app.l.t('customize'),
                         () => _customize(context, app, order, hidden),
+                      ),
+                      _actionChip(
+                        context,
+                        Icons.bug_report_outlined,
+                        'Report a problem',
+                        () => showReportProblem(context, app),
                       ),
                     ],
                   ),

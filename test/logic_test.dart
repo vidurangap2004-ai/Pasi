@@ -112,11 +112,13 @@ void main() {
   });
 
   group('localization', () {
-    test('Sinhala is available and default fallback', () {
-      expect(L10n('si').t('dashboard'), 'මුල් පිටුව');
-      expect(L10n('xx').t('dashboard'), 'මුල් පිටුව');
-      expect(L10n('en').t('dashboard'), 'Dashboard');
-      expect(L10n('ja').t('dashboard'), 'ダッシュボード');
+    test('interface is always English (user decision)', () {
+      for (final lang in ['si', 'en', 'ja', 'xx']) {
+        expect(L10n(lang).t('dashboard'), 'Dashboard');
+        expect(L10n(lang).t('settings'), 'Settings');
+        expect(L10n(lang).t('saved'), 'Saved');
+        expect(L10n(lang).tr('සුරකින ලදී ✓', 'Saved ✓', '保存しました ✓'), 'Saved ✓');
+      }
     });
   });
 }

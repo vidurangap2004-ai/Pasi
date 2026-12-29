@@ -175,7 +175,7 @@ class NotificationService {
         await _plugin.zonedSchedule(
           id: id,
           title: '⏰ $title',
-          body: 'Alarm / එලාම්',
+          body: 'Alarm',
           scheduledDate: tz.TZDateTime.from(when, tz.local),
           notificationDetails: details,
           androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
@@ -185,7 +185,7 @@ class NotificationService {
         await _plugin.zonedSchedule(
           id: id,
           title: '⏰ $title',
-          body: 'Alarm / එලාම්',
+          body: 'Alarm',
           scheduledDate: tz.TZDateTime.from(when, tz.local),
           notificationDetails: details,
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,

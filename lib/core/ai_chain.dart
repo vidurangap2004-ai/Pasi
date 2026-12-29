@@ -155,7 +155,7 @@ Future<AiChainResult> askWithFallback(
         ? 'සමාවෙන්න, දැන් උත්තර දෙන්න බැරි වුණා. නැවත උත්සාහ කරන්න.'
         : text,
     'on_device',
-    'දුරකථනය තුළ On-device',
+    'App AI (on-device)',
     attempts.map((a) => a.id).toList(),
   );
 }

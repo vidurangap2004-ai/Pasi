@@ -3335,7 +3335,7 @@ class _ReportState extends ConsumerState<_Report> {
         await f.writeAsBytes(bytes);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('PDF සුරකින ලදී Saved: ${f.path}')),
+            SnackBar(content: Text('PDF saved ✓ ${f.path}')),
           );
         }
       }

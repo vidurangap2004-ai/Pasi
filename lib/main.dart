@@ -16,7 +16,7 @@ import 'features/dashboard.dart';
 import 'features/extras.dart' show GlobalSearchScreen;
 import 'features/feed_screen.dart' show FeedScreen;
 import 'features/games.dart' show GamesScreen;
-import 'features/tour.dart' show GuidedTour, LanguageSwitcher;
+import 'features/tour.dart' show GuidedTour;
 import 'features/finance.dart';
 import 'features/modules.dart';
 import 'features/planner.dart';
@@ -34,8 +34,7 @@ void main() {
       child: Padding(
         padding: const EdgeInsets.all(24),
         child: Text(
-          'යමක් වැරදුණා. ඇප් එක නැවත අරින්න — ඔබේ දත්ත ආරක්ෂිතයි.\n'
-          'Something went wrong. Reopen the app; your data is safe.',
+'Something went wrong. Reopen the app; your data is safe.',
           textAlign: TextAlign.center,
         ),
       ),
@@ -726,7 +725,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
     if (_onboardingShown || !mounted) return;
     _onboardingShown = true;
     final nameCtrl = TextEditingController(text: app.profileName);
-    var language = app.settings['language'] ?? 'si';
+    var language = 'en'; // English-only interface
     var currency = app.currency;
     var sample = false;
     final done = await showDialog<bool>(
@@ -764,16 +763,13 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
                     textInputAction: TextInputAction.done,
                     decoration: InputDecoration(labelText: l.t('profileName')),
                   ),
-                  DropdownButtonFormField<String>(
-                    initialValue: language,
-                    isExpanded: true,
-                    decoration: InputDecoration(labelText: l.t('language')),
-                    items: const [
-                      DropdownMenuItem(value: 'si', child: Text('සිංහල')),
-                      DropdownMenuItem(value: 'en', child: Text('English')),
-                      DropdownMenuItem(value: 'ja', child: Text('日本語')),
-                    ],
-                    onChanged: (v) => setS(() => language = v ?? 'si'),
+                  const ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.language),
+                    title: Text('Interface: English'),
+                    subtitle: Text(
+                      'AI chat replies in your language (Sinhala too).',
+                    ),
                   ),
                   DropdownButtonFormField<String>(
                     initialValue: currency,
@@ -824,7 +820,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
           '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
       await db.insert('tasks', {
         'kind': 'task',
-        'title': 'ජපන් වචන 10ක් පුනරීක්ෂණය',
+        'title': 'Review 10 Japanese words',
         'category': 'Study',
         'priority': 'medium',
         'status': 'pending',
@@ -835,7 +831,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       await db.insert('transactions', {
         'type': 'expense',
         'category': 'Food',
-        'title': 'උදාහරණ: දිවා ආහාරය',
+        'title': 'Example: lunch',
         'amount': 800,
         'date': d,
         'account': 'Cash',
@@ -1168,7 +1164,6 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
                 onPressed: () => _handleBack(app),
               ),
         actions: [
-          const LanguageSwitcher(compact: true),
           IconButton(
             icon: const Icon(Icons.search),
             tooltip: app.l.t('search'),

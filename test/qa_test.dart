@@ -46,8 +46,10 @@ void main() {
         }
       });
     }
-    test('unknown language falls back to Sinhala', () {
-      expect(L10n('xx').t('finance'), L10n('si').t('finance'));
+    test('any saved language still shows English UI', () {
+      expect(L10n('xx').t('finance'), 'Finance');
+      expect(L10n('si').t('finance'), 'Finance');
+      expect(L10n('ja').t('finance'), 'Finance');
     });
   });
 

@@ -10,6 +10,7 @@ import '../core/app_state.dart';
 import '../core/l10n.dart';
 import '../core/integrations.dart';
 import 'generic_module.dart' show confirmDialog;
+import 'report_problem.dart' show controlCenterFor;
 
 const _channel = MethodChannel('com.viduranga.mylifeos/calls');
 
@@ -366,11 +367,21 @@ class _TranslatorState extends ConsumerState<TranslatorScreen> {
     try {
       final prompt =
           'Translate from $_from to $_to. Reply with only the translation:\n$text';
+      // Translation goes through the Control Center (timeout/retry/log).
+      final cc = controlCenterFor(ref.read(appStateProvider));
       String result;
       try {
-        result = await FreeAiService.pollinations(prompt);
+        result = await cc.runNetwork(
+          'translation',
+          () => FreeAiService.pollinations(prompt),
+          retries: 0,
+        );
       } catch (_) {
-        result = await FreeAiService.llm7(prompt);
+        result = await cc.runNetwork(
+          'translation',
+          () => FreeAiService.llm7(prompt),
+          retries: 0,
+        );
       }
       if (mounted) setState(() => _result = result);
     } catch (e) {

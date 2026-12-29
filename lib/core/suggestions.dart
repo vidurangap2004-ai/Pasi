@@ -5,11 +5,21 @@ import 'report.dart';
 /// an action only after user confirmation; dismissals are remembered.
 /// Never auto-buys or auto-sends anything.
 class Suggestion {
-  const Suggestion(this.id, this.icon, this.title, this.body, this.action);
+  const Suggestion(
+    this.id,
+    this.icon,
+    this.title,
+    this.body,
+    this.action, {
+    this.reason = '',
+  });
   final String id;
   final String icon;
   final String title;
   final String body;
+
+  /// Why this suggestion was shown (Control Center transparency).
+  final String reason;
 
   /// 'add_shopping:<title>' | 'study' | 'finance' | 'planner' | 'transport'
   final String action;
@@ -38,9 +48,10 @@ List<Suggestion> buildSuggestions({
         Suggestion(
           'pantry:${p['title']}',
           '🛒',
-          'අඩු වෙලා: ${p['title']}',
-          'Pantry එකේ ${p['title']} අඩුයි. සාප්පු ලැයිස්තුවට දාන්නද?',
+          'Running low: ${p['title']}',
+          '${p['title']} is low in your pantry. Add it to the shopping list?',
           'add_shopping:${p['title']}',
+          reason: 'Shown because pantry stock is low.',
         ),
       );
     }
@@ -66,9 +77,10 @@ List<Suggestion> buildSuggestions({
         Suggestion(
           'freq:${e.key}',
           '🔁',
-          'නිතර ගන්නවා: ${e.key}',
-          '${e.value} වතාවක් මිලදී අරගෙන තියෙනවා. ලැයිස්තුවට දාන්නද?',
+          'You buy this often: ${e.key}',
+          'Bought ${e.value} times. Add it to the shopping list?',
           'add_shopping:${e.key}',
+          reason: 'Shown because you bought this often before.',
         ),
       );
     }
@@ -93,10 +105,11 @@ List<Suggestion> buildSuggestions({
           Suggestion(
             'price:${entry.key}',
             '🏷️',
-            '${entry.key} ලාභම තැන: ${sorted.first.$1}',
+            '${entry.key} is cheapest at ${sorted.first.$1}',
             '${formatMoney(sorted.first.$2, currency)} vs '
                 '${formatMoney(sorted.last.$2, currency)}',
             'add_shopping:${entry.key}',
+            reason: 'Shown from your saved price history.',
           ),
         );
       }
@@ -115,9 +128,10 @@ List<Suggestion> buildSuggestions({
         Suggestion(
           'over:${r.category}',
           '⚠️',
-          '${r.category} අයවැය ඉක්මවා',
-          '${formatMoney(-(r.remaining ?? 0), currency)} වැඩියෙන් වියදම් වෙලා.',
+          '${r.category} budget exceeded',
+          'Spent ${formatMoney(-(r.remaining ?? 0), currency)} over the limit.',
           'finance',
+          reason: 'Shown because this category is over budget.',
         ),
       );
     }
@@ -132,10 +146,11 @@ List<Suggestion> buildSuggestions({
       Suggestion(
         'save:${now.year}-${now.month}',
         '💰',
-        'ඉතිරි කිරීමේ අවස්ථාවක්',
-        'මෙම මාසයේ ${formatMoney(month.balance, currency)} ඉතිරියි. '
-            'ඉතිරි කිරීමේ ඉලක්කයකට දාන්නද?',
+        'Savings opportunity',
+        'You have ${formatMoney(month.balance, currency)} left this month. '
+            'Move some to a savings goal?',
         'finance',
+        reason: 'Shown because this month has a healthy balance.',
       ),
     );
   }
@@ -150,9 +165,10 @@ List<Suggestion> buildSuggestions({
         Suggestion(
           'bill:${b['title']}:${b['date']}',
           '🧾',
-          'බිලක් ලඟයි: ${b['title']}',
+          'Bill due soon: ${b['title']}',
           '${b['date']} — ${formatMoney((b['amount'] as num?)?.toDouble() ?? 0, currency)}',
           'finance',
+          reason: 'Shown because a bill is due within 3 days.',
         ),
       );
     }
@@ -168,9 +184,10 @@ List<Suggestion> buildSuggestions({
       Suggestion(
         'study:${fmtDate(now)}',
         '📚',
-        'ජපන් පුනරීක්ෂණ $dueCount ක්',
-        'අද flashcard reviews ටික කරන්න.',
+        '$dueCount Japanese review(s) due',
+        'Do today\'s flashcard reviews.',
         'study',
+        reason: 'Shown because reviews are due today.',
       ),
     );
   }
