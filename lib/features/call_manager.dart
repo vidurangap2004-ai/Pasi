@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -5,19 +7,23 @@ import 'package:material_ui/material_ui.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../core/app_state.dart';
+import '../core/l10n.dart';
 import '../core/integrations.dart';
 import 'generic_module.dart' show confirmDialog;
 
 const _channel = MethodChannel('com.viduranga.mylifeos/calls');
 
-String callTypeLabel(int type) => switch (type) {
-  1 => 'ආ ඇමතුම Incoming',
-  2 => 'ගත් ඇමතුම Outgoing',
-  3 => 'මගහැරුණු Missed',
-  5 => 'ප්‍රතික්ෂේප Rejected',
-  6 => 'අවහිර Blocked',
-  _ => 'ඇමතුම Call',
-};
+String callTypeLabel(int type, [String lang = 'si']) {
+  final l = L10n(lang);
+  return switch (type) {
+    1 => l.tr('ආ ඇමතුම', 'Incoming', '着信'),
+    2 => l.tr('ගත් ඇමතුම', 'Outgoing', '発信'),
+    3 => l.tr('මගහැරුණු', 'Missed', '不在着信'),
+    5 => l.tr('ප්‍රතික්ෂේප', 'Rejected', '拒否'),
+    6 => l.tr('අවහිර', 'Blocked', 'ブロック'),
+    _ => l.tr('ඇමතුම', 'Call', '通話'),
+  };
+}
 
 /// Spam heuristics — clearly labelled "suspected", never certain.
 String? spamSuspicion(
@@ -65,28 +71,38 @@ class _CallManagerState extends ConsumerState<CallManagerScreen> {
   Future<void> _load() async {
     try {
       final raw = await _channel.invokeListMethod<Object?>('getCallLog');
+      if (!mounted) return;
       setState(() {
         _calls = (raw ?? [])
-            .map((e) => (e as Map).cast<String, Object?>())
+            .whereType<Map>()
+            .map((e) => e.cast<String, Object?>())
             .toList();
         _error = null;
       });
     } on PlatformException catch (e) {
+      if (!mounted) return;
       setState(
         () => _error =
             'අවසරය ලැබුණේ නැත (${e.code}). අතින් වාර්තා භාවිතා කළ හැක. '
             'Permission denied — manual records still work.',
       );
     } catch (e) {
-      setState(() => _error = 'Call log කියවිය නොහැක: $e');
+      if (mounted) setState(() => _error = 'Call log කියවිය නොහැක: $e');
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
-    final spamList = (app.settings['spam_numbers'] ?? '').split(',').toSet();
-    final allowList = (app.settings['allow_numbers'] ?? '').split(',').toSet();
+    final l = app.l;
+    final spamList = (app.settings['spam_numbers'] ?? '')
+        .split(',')
+        .where((e) => e.isNotEmpty)
+        .toSet();
+    final allowList = (app.settings['allow_numbers'] ?? '')
+        .split(',')
+        .where((e) => e.isNotEmpty)
+        .toSet();
     var calls = _calls ?? const <Map<String, Object?>>[];
     if (_filter == 'missed') {
       calls = calls.where((c) => (c['type'] as num?)?.toInt() == 3).toList();
@@ -95,7 +111,7 @@ class _CallManagerState extends ConsumerState<CallManagerScreen> {
           .where(
             (c) =>
                 spamList.contains('${c['number']}') ||
-                spamSuspicion(c, _calls!) != null,
+                spamSuspicion(c, _calls ?? const []) != null,
           )
           .toList();
     }
@@ -125,16 +141,22 @@ class _CallManagerState extends ConsumerState<CallManagerScreen> {
         ),
         FilledButton.icon(
           icon: const Icon(Icons.call),
-          label: const Text('ඇමතුම් වාර්තාව කියවන්න Read call log'),
+          label: Text(
+            l.tr('ඇමතුම් වාර්තාව කියවන්න', 'Read call log', '通話履歴を読む'),
+          ),
           onPressed: _load,
         ),
         if (_error != null) Text(_error!),
         if (_calls != null) ...[
           Text('ඇමතුම් ${_calls!.length} · මගහැරුණු $missed'),
           TextField(
-            decoration: const InputDecoration(
-              hintText: 'නම/අංකය සොයන්න Search',
-              prefixIcon: Icon(Icons.search),
+            decoration: InputDecoration(
+              hintText: l.tr(
+                'නම/අංකය සොයන්න',
+                'Search name/number',
+                '名前・番号を検索',
+              ),
+              prefixIcon: const Icon(Icons.search),
             ),
             onChanged: (v) => setState(() => _query = v.toLowerCase()),
           ),
@@ -164,7 +186,7 @@ class _CallManagerState extends ConsumerState<CallManagerScreen> {
                     ? 'ඔබ spam ලෙස සලකුණු කළා'
                     : allowList.contains(number)
                     ? null
-                    : spamSuspicion(c, _calls!);
+                    : spamSuspicion(c, _calls ?? const []);
                 return ListTile(
                   leading: Icon(
                     (c['type'] as num?)?.toInt() == 3
@@ -176,59 +198,94 @@ class _CallManagerState extends ConsumerState<CallManagerScreen> {
                     '${(c['name'] == null || '${c['name']}' == 'null') ? number : c['name']}',
                   ),
                   subtitle: Text(
-                    '$number · ${callTypeLabel((c['type'] as num?)?.toInt() ?? 0)}\n'
+                    '$number · ${callTypeLabel((c['type'] as num?)?.toInt() ?? 0, app.language)}\n'
                     '$when · ${c['duration']}s'
                     '${c['location'] != null ? ' · ${c['location']}' : ''}'
                     '${suspicion != null ? '\n⚠️ $suspicion' : ''}',
                   ),
                   trailing: PopupMenuButton<String>(
                     onSelected: (action) async {
-                      switch (action) {
-                        case 'dial':
-                          if (await confirmDialog(
-                            context,
-                            'අමතන්නද?',
-                            number,
-                          )) {
-                            await _channel.invokeMethod('dial', {
-                              'number': number,
+                      void snack(String message) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context)
+                              .showSnackBar(SnackBar(content: Text(message)));
+                        }
+                      }
+
+                      try {
+                        switch (action) {
+                          case 'dial':
+                            if (await confirmDialog(
+                              context,
+                              l.tr('අමතන්නද?', 'Call this number?', '電話しますか？'),
+                              number,
+                            )) {
+                              await _channel.invokeMethod('dial', {
+                                'number': number,
+                              });
+                            }
+                          case 'callback':
+                            if (app.db == null) {
+                              snack(l.t('error'));
+                              return;
+                            }
+                            await app.db!.insert('tasks', {
+                              'kind': 'task',
+                              'title': 'නැවත අමතන්න: ${c['name'] ?? number}',
+                              'category': 'Communication',
+                              'priority': 'high',
+                              'status': 'pending',
+                              'due_at': DateTime.now()
+                                  .add(const Duration(hours: 2))
+                                  .toIso8601String(),
+                              'recurrence': 'none',
+                              'reminder_offsets': '[0]',
                             });
-                          }
-                        case 'callback':
-                          await app.db!.insert('tasks', {
-                            'kind': 'task',
-                            'title': 'නැවත අමතන්න: ${c['name'] ?? number}',
-                            'category': 'Communication',
-                            'priority': 'high',
-                            'status': 'pending',
-                            'due_at': DateTime.now()
-                                .add(const Duration(hours: 2))
-                                .toIso8601String(),
-                            'recurrence': 'none',
-                            'reminder_offsets': '[0]',
-                          });
-                          app.bump();
-                        case 'spam':
-                          await app.setSetting(
-                            'spam_numbers',
-                            {...spamList, number}.join(','),
-                          );
-                        case 'allow':
-                          await app.setSetting(
-                            'allow_numbers',
-                            {...allowList, number}.join(','),
-                          );
-                        case 'note':
-                          await app.db!.insert('call_records', {
-                            'title': '${c['name'] ?? number}',
-                            'category': callTypeLabel(
-                              (c['type'] as num?)?.toInt() ?? 0,
-                            ),
-                            'status': suspicion != null ? 'suspected spam' : '',
-                            'date': when.toIso8601String(),
-                            'extra': '{"person":"$number"}',
-                          });
-                          app.bump();
+                            app.bump();
+                            snack(l.t('saved'));
+                          case 'spam':
+                            await app.setSetting(
+                              'spam_numbers',
+                              {...spamList, number}.join(','),
+                            );
+                            // A number cannot be both spam and allowlisted.
+                            await app.setSetting(
+                              'allow_numbers',
+                              (allowList.toSet()..remove(number)).join(','),
+                            );
+                            snack(l.t('saved'));
+                          case 'allow':
+                            await app.setSetting(
+                              'allow_numbers',
+                              {...allowList, number}.join(','),
+                            );
+                            await app.setSetting(
+                              'spam_numbers',
+                              (spamList.toSet()..remove(number)).join(','),
+                            );
+                            snack(l.t('saved'));
+                          case 'note':
+                            if (app.db == null) {
+                              snack(l.t('error'));
+                              return;
+                            }
+                            await app.db!.insert('call_records', {
+                              'title': '${c['name'] ?? number}',
+                              'category': callTypeLabel(
+                                (c['type'] as num?)?.toInt() ?? 0,
+                                app.language,
+                              ),
+                              'status': suspicion != null
+                                  ? 'suspected spam'
+                                  : '',
+                              'date': when.toIso8601String(),
+                              'extra': jsonEncode({'person': number}),
+                            });
+                            app.bump();
+                            snack(l.t('saved'));
+                        }
+                      } catch (e) {
+                        snack('${l.t('error')}: $e');
                       }
                     },
                     itemBuilder: (_) => const [
@@ -269,8 +326,12 @@ class TranslatorScreen extends ConsumerStatefulWidget {
 
 class _TranslatorState extends ConsumerState<TranslatorScreen> {
   final _input = TextEditingController();
+  final _speech = SpeechToText();
+  final _tts = FlutterTts();
   @override
   void dispose() {
+    _speech.stop();
+    _tts.stop();
     _input.dispose();
     super.dispose();
   }
@@ -290,7 +351,17 @@ class _TranslatorState extends ConsumerState<TranslatorScreen> {
   ];
 
   Future<void> _translate(String text) async {
-    if (text.trim().isEmpty) return;
+    final l = L10n(ref.read(appStateProvider).language);
+    if (text.trim().isEmpty) {
+      setState(
+        () => _result = l.tr(
+          'මුලින් පෙළක් ඇතුළත් කරන්න.',
+          'Enter some text first.',
+          'まずテキストを入力してください。',
+        ),
+      );
+      return;
+    }
     setState(() => _busy = true);
     try {
       final prompt =
@@ -301,23 +372,32 @@ class _TranslatorState extends ConsumerState<TranslatorScreen> {
       } catch (_) {
         result = await FreeAiService.llm7(prompt);
       }
-      setState(() => _result = result);
+      if (mounted) setState(() => _result = result);
     } catch (e) {
-      setState(() => _result = 'පරිවර්තනය අසාර්ථකයි: $e');
+      if (mounted) {
+        setState(
+          () => _result =
+              '${l.tr('පරිවර්තනය අසාර්ථකයි', 'Translation failed', '翻訳に失敗しました')}: $e',
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _speak(String text, String lang) async {
-    final tts = FlutterTts();
-    await tts.setLanguage(lang);
-    await tts.setSpeechRate(0.45);
-    await tts.speak(text);
+    try {
+      await _tts.setLanguage(lang);
+      await _tts.setSpeechRate(0.45);
+      await _tts.speak(text);
+    } catch (_) {
+      // TTS unavailable on this device; nothing else to do.
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l = L10n(ref.watch(appStateProvider.select((a) => a.language)));
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -338,7 +418,10 @@ class _TranslatorState extends ConsumerState<TranslatorScreen> {
             Expanded(
               child: DropdownButtonFormField<String>(
                 initialValue: _from,
-                decoration: const InputDecoration(labelText: 'සිට From'),
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: l.tr('සිට', 'From', 'から'),
+                ),
                 items: [
                   for (final l in ['Japanese', 'English', 'Sinhala'])
                     DropdownMenuItem(value: l, child: Text(l)),
@@ -357,7 +440,8 @@ class _TranslatorState extends ConsumerState<TranslatorScreen> {
             Expanded(
               child: DropdownButtonFormField<String>(
                 initialValue: _to,
-                decoration: const InputDecoration(labelText: 'වෙත To'),
+                isExpanded: true,
+                decoration: InputDecoration(labelText: l.tr('වෙත', 'To', 'へ')),
                 items: [
                   for (final l in ['Japanese', 'English', 'Sinhala'])
                     DropdownMenuItem(value: l, child: Text(l)),
@@ -370,26 +454,51 @@ class _TranslatorState extends ConsumerState<TranslatorScreen> {
         TextField(
           controller: _input,
           maxLines: 3,
-          decoration: const InputDecoration(
-            labelText: 'පෙළ Text (හෝ mic එකෙන් කතා කරන්න)',
-            border: OutlineInputBorder(),
+          decoration: InputDecoration(
+            labelText: l.tr(
+              'පෙළ (හෝ mic එකෙන් කතා කරන්න)',
+              'Text (or speak into the mic)',
+              'テキスト（またはマイクで話す）',
+            ),
+            border: const OutlineInputBorder(),
           ),
         ),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
             FilledButton.icon(
               icon: const Icon(Icons.translate),
-              label: const Text('පරිවර්තනය කරන්න'),
+              label: Text(l.tr('පරිවර්තනය කරන්න', 'Translate', '翻訳')),
               onPressed: _busy ? null : () => _translate(_input.text),
             ),
-            const SizedBox(width: 8),
             OutlinedButton.icon(
               icon: const Icon(Icons.mic),
-              label: const Text('කතා කරන්න'),
+              label: Text(l.tr('කතා කරන්න', 'Speak', '話す')),
               onPressed: () async {
-                final speech = SpeechToText();
-                if (!await speech.initialize()) return;
-                await speech.listen(
+                final available = await _speech.initialize(
+                  onError: (e) {
+                    if (mounted) {
+                      setState(
+                        () => _result =
+                            '${l.tr('කථන හඳුනාගැනීම අසාර්ථකයි', 'Speech recognition failed', '音声認識に失敗しました')}: ${e.errorMsg}',
+                      );
+                    }
+                  },
+                );
+                if (!available) {
+                  if (mounted) {
+                    setState(
+                      () => _result = l.tr(
+                        'මෙම උපාංගයේ කථන හඳුනාගැනීම නැත / අවසරය නැත.',
+                        'Speech recognition is unavailable or not permitted.',
+                        '音声認識が利用できないか、許可されていません。',
+                      ),
+                    );
+                  }
+                  return;
+                }
+                await _speech.listen(
                   listenOptions: SpeechListenOptions(
                     localeId: _from == 'Japanese'
                         ? 'ja_JP'
@@ -398,6 +507,7 @@ class _TranslatorState extends ConsumerState<TranslatorScreen> {
                         : 'en_US',
                   ),
                   onResult: (r) {
+                    if (!mounted) return;
                     _input.text = r.recognizedWords;
                     if (r.finalResult) _translate(r.recognizedWords);
                   },

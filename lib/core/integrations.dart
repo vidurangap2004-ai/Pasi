@@ -31,7 +31,8 @@ class IntegrationException implements Exception {
   String toString() => message;
 }
 
-const _timeout = Duration(seconds: 20);
+// 12s x2 attempts + backoff stays under ~25s; POST is single-shot.
+const _timeout = Duration(seconds: 12);
 
 Future<Map<String, Object?>> _getJson(
   Uri uri, {
@@ -80,7 +81,14 @@ Future<Map<String, Object?>> _getJson(
         statusCode: res.statusCode,
       );
     }
-    final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+    Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(res.bodyBytes));
+    } catch (_) {
+      throw IntegrationException(
+        'Unexpected response / අනපේක්ෂිත ප්‍රතිචාරයකි',
+      );
+    }
     if (decoded is! Map) throw IntegrationException('Unexpected response');
     return decoded.cast<String, Object?>();
   }
@@ -100,17 +108,18 @@ Future<Map<String, Object?>> _postJson(
           headers: {'Content-Type': 'application/json', ...?headers},
           body: jsonEncode(body),
         )
-        .timeout(const Duration(seconds: 25));
+        .timeout(const Duration(seconds: 20));
   } on TimeoutException {
     throw IntegrationException('Network timeout / ජාලය ප්‍රමාදයි.');
   } catch (e) {
     throw IntegrationException('Network error / ජාල දෝෂයකි.');
   }
-  if (res.statusCode == 429) {
+  if (res.statusCode == 429 || res.statusCode == 402) {
     throw IntegrationException(
-      'Free quota/rate limit reached (429). පසුව නැවත උත්සාහ කරන්න; '
+      'Free quota/rate limit reached (${res.statusCode}). පසුව නැවත උත්සාහ කරන්න; '
       'එතෙක් උපාංගයේ සහායකයා භාවිතා වේ.',
-      statusCode: 429,
+      statusCode: res.statusCode,
+      retryAfterSeconds: parseRetryAfter(res),
     );
   }
   if (res.statusCode == 401 || res.statusCode == 403) {
@@ -125,7 +134,12 @@ Future<Map<String, Object?>> _postJson(
       statusCode: res.statusCode,
     );
   }
-  final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+  Object? decoded;
+  try {
+    decoded = jsonDecode(utf8.decode(res.bodyBytes));
+  } catch (_) {
+    throw IntegrationException('Unexpected response / අනපේක්ෂිත ප්‍රතිචාරයකි');
+  }
   if (decoded is! Map) throw IntegrationException('Unexpected response');
   return decoded.cast<String, Object?>();
 }
@@ -136,7 +150,7 @@ class SecureKeys {
   static const _storage = FlutterSecureStorage();
   static Future<String?> get(String key) async {
     try {
-      return await _storage.read(key: key);
+      return await _storage.read(key: key).timeout(const Duration(seconds: 5));
     } catch (_) {
       return null;
     }
@@ -147,9 +161,11 @@ class SecureKeys {
     return v != null && v.trim().isNotEmpty;
   }
 
-  static Future<void> set(String key, String value) =>
-      _storage.write(key: key, value: value.trim());
-  static Future<void> delete(String key) => _storage.delete(key: key);
+  static Future<void> set(String key, String value) => _storage
+      .write(key: key, value: value.trim())
+      .timeout(const Duration(seconds: 5));
+  static Future<void> delete(String key) =>
+      _storage.delete(key: key).timeout(const Duration(seconds: 5));
 }
 
 // ---------------------------------------------------------------- weather
@@ -183,28 +199,36 @@ class WeatherNow {
       95 || 96 || 99 => ('Thunderstorm', 'ගිගුරුම් සහිත වැස්ස'),
       _ => ('Unknown', 'නොදනී'),
     };
-    return lang == 'si' ? si : en;
+    return lang == 'si' ? si : en; // ja uses English label (no ja table yet)
   }
 }
 
 WeatherNow parseWeather(Map<String, Object?> json, String city) {
-  final current = (json['current'] as Map?)?.cast<String, Object?>() ?? {};
+  final current = json['current'] is Map
+      ? (json['current'] as Map).cast<String, Object?>()
+      : const <String, Object?>{};
   int? rain;
-  final hourly = (json['hourly'] as Map?)?.cast<String, Object?>();
+  final hourly = json['hourly'] is Map
+      ? (json['hourly'] as Map).cast<String, Object?>()
+      : null;
   final times = (hourly?['time'] as List?) ?? const [];
   final probs = (hourly?['precipitation_probability'] as List?) ?? const [];
   final nowTime = '${current['time'] ?? ''}';
   final hourPrefix = nowTime.length >= 13 ? nowTime.substring(0, 13) : nowTime;
   for (var i = 0; i < times.length && i < probs.length; i++) {
     if ('${times[i]}'.startsWith(hourPrefix)) {
-      rain = (probs[i] as num?)?.round();
+      rain = probs[i] is num ? (probs[i] as num).round() : null;
       break;
     }
   }
   return WeatherNow(
     city: city,
-    temperatureC: (current['temperature_2m'] as num?)?.toDouble() ?? 0,
-    weatherCode: (current['weather_code'] as num?)?.round() ?? -1,
+    temperatureC: current['temperature_2m'] is num
+        ? (current['temperature_2m'] as num).toDouble()
+        : 0,
+    weatherCode: current['weather_code'] is num
+        ? (current['weather_code'] as num).round()
+        : -1,
     rainChancePercent: rain,
     observedAt: nowTime,
   );
@@ -213,9 +237,12 @@ WeatherNow parseWeather(Map<String, Object?> json, String city) {
 ({String name, double lat, double lon, String timezone})? parseGeocode(
   Map<String, Object?> json,
 ) {
-  final results = json['results'] as List?;
-  if (results == null || results.isEmpty) return null;
+  final results = json['results'];
+  if (results is! List || results.isEmpty || results.first is! Map) {
+    return null;
+  }
   final r = (results.first as Map).cast<String, Object?>();
+  if (r['latitude'] is! num || r['longitude'] is! num) return null;
   return (
     name: '${r['name'] ?? ''}',
     lat: (r['latitude'] as num).toDouble(),
@@ -273,15 +300,16 @@ class KanjiInfo {
 
 KanjiInfo parseKanji(Map<String, Object?> json) {
   List<String> strs(Object? v) =>
-      (v as List? ?? const []).map((e) => '$e').toList();
+      v is List ? v.map((e) => '$e').toList() : const [];
+  int? numOrNull(Object? v) => v is num ? v.round() : null;
   return KanjiInfo(
     kanji: '${json['kanji'] ?? ''}',
     meanings: strs(json['meanings']),
     onReadings: strs(json['on_readings']),
     kunReadings: strs(json['kun_readings']),
-    strokeCount: (json['stroke_count'] as num?)?.round(),
-    jlpt: (json['jlpt'] as num?)?.round(),
-    grade: (json['grade'] as num?)?.round(),
+    strokeCount: numOrNull(json['stroke_count']),
+    jlpt: numOrNull(json['jlpt']),
+    grade: numOrNull(json['grade']),
   );
 }
 
@@ -311,29 +339,33 @@ class JishoEntry {
 }
 
 List<JishoEntry> parseJisho(Map<String, Object?> json) {
-  final data = (json['data'] as List?) ?? const [];
-  return data.take(10).map((e) {
-    final m = (e as Map).cast<String, Object?>();
-    final japanese = (m['japanese'] as List?) ?? const [];
-    final first = japanese.isEmpty
-        ? const <String, Object?>{}
-        : (japanese.first as Map).cast<String, Object?>();
-    final senses = (m['senses'] as List?) ?? const [];
-    final defs = <String>[];
-    for (final s in senses.take(3)) {
-      final sm = (s as Map).cast<String, Object?>();
-      defs.addAll(
-        ((sm['english_definitions'] as List?) ?? const []).map((d) => '$d'),
-      );
-    }
-    return JishoEntry(
-      word: '${first['word'] ?? m['slug'] ?? ''}',
-      reading: '${first['reading'] ?? ''}',
-      definitions: defs,
-      jlpt: ((m['jlpt'] as List?) ?? const []).map((d) => '$d').toList(),
-      isCommon: m['is_common'] == true,
-    );
-  }).toList();
+  final data = json['data'] is List ? json['data'] as List : const [];
+  Map<String, Object?> asMap(Object? v) =>
+      v is Map ? v.cast<String, Object?>() : const {};
+  List asList(Object? v) => v is List ? v : const [];
+  return data
+      .whereType<Map>()
+      .take(10)
+      .map((e) {
+        final m = asMap(e);
+        final japanese = asList(m['japanese']);
+        final first = japanese.isEmpty
+            ? const <String, Object?>{}
+            : asMap(japanese.first);
+        final defs = <String>[];
+        for (final s in asList(m['senses']).take(3)) {
+          defs.addAll(asList(asMap(s)['english_definitions']).map((d) => '$d'));
+        }
+        return JishoEntry(
+          word: '${first['word'] ?? m['slug'] ?? ''}',
+          reading: '${first['reading'] ?? ''}',
+          definitions: defs,
+          jlpt: asList(m['jlpt']).map((d) => '$d').toList(),
+          isCommon: m['is_common'] == true,
+        );
+      })
+      .where((e) => e.word.isNotEmpty || e.reading.isNotEmpty)
+      .toList();
 }
 
 class JishoService {
@@ -370,7 +402,7 @@ class CurrencyRates {
 
 CurrencyRates parseErApiRates(Map<String, Object?> json) {
   final rates = <String, double>{};
-  ((json['rates'] as Map?) ?? const {}).forEach((k, v) {
+  (json['rates'] is Map ? json['rates'] as Map : const {}).forEach((k, v) {
     if (v is num) rates['$k'] = v.toDouble();
   });
   return CurrencyRates(
@@ -383,7 +415,7 @@ CurrencyRates parseErApiRates(Map<String, Object?> json) {
 
 CurrencyRates parseFrankfurterRates(Map<String, Object?> json) {
   final rates = <String, double>{};
-  ((json['rates'] as Map?) ?? const {}).forEach((k, v) {
+  (json['rates'] is Map ? json['rates'] as Map : const {}).forEach((k, v) {
     if (v is num) rates['$k'] = v.toDouble();
   });
   return CurrencyRates(
@@ -432,9 +464,10 @@ class OdptService {
   static List<String> parseTrainInfo(Object? decoded) {
     if (decoded is! List) return const [];
     return decoded
+        .whereType<Map>()
         .take(20)
         .map((e) {
-          final m = (e as Map).cast<String, Object?>();
+          final m = e.cast<String, Object?>();
           final text = m['odpt:trainInformationText'];
           final ja = text is Map ? '${text['ja'] ?? ''}' : '$text';
           final railway = '${m['odpt:railway'] ?? ''}'.split(':').last;
@@ -465,7 +498,11 @@ class OdptService {
         statusCode: res.statusCode,
       );
     }
-    return parseTrainInfo(jsonDecode(utf8.decode(res.bodyBytes)));
+    try {
+      return parseTrainInfo(jsonDecode(utf8.decode(res.bodyBytes)));
+    } catch (_) {
+      throw IntegrationException('Unexpected ODPT response');
+    }
   }
 }
 
@@ -507,9 +544,12 @@ const aiSystemPrompt =
     'to confirm in the app.';
 
 String parseOpenAiText(Map<String, Object?> json) {
-  final choices = (json['choices'] as List?) ?? const [];
-  if (choices.isEmpty) throw IntegrationException('Empty AI response');
-  final msg = ((choices.first as Map)['message'] as Map?) ?? const {};
+  final choices = json['choices'] is List ? json['choices'] as List : const [];
+  if (choices.isEmpty || choices.first is! Map) {
+    throw IntegrationException('Empty AI response');
+  }
+  final rawMsg = (choices.first as Map)['message'];
+  final msg = rawMsg is Map ? rawMsg : const {};
   final raw = msg['content'];
   final text =
       (raw is List
@@ -521,11 +561,19 @@ String parseOpenAiText(Map<String, Object?> json) {
 }
 
 String parseGeminiText(Map<String, Object?> json) {
-  final candidates = (json['candidates'] as List?) ?? const [];
-  if (candidates.isEmpty) throw IntegrationException('Empty AI response');
-  final content = ((candidates.first as Map)['content'] as Map?) ?? const {};
-  final parts = (content['parts'] as List?) ?? const [];
-  final text = parts.map((p) => '${(p as Map)['text'] ?? ''}').join().trim();
+  final candidates = json['candidates'] is List
+      ? json['candidates'] as List
+      : const [];
+  if (candidates.isEmpty || candidates.first is! Map) {
+    throw IntegrationException('Empty AI response');
+  }
+  final rawContent = (candidates.first as Map)['content'];
+  final content = rawContent is Map ? rawContent : const {};
+  final parts = content['parts'] is List ? content['parts'] as List : const [];
+  final text = parts
+      .map((p) => p is Map ? '${p['text'] ?? ''}' : '')
+      .join()
+      .trim();
   if (text.isEmpty) throw IntegrationException('Empty AI response');
   return text;
 }
@@ -543,14 +591,30 @@ const aiProviderGuides = <String, String>{
 };
 
 class AiService {
-  static String _openAiBase(AiProvider p, String? customBase) => switch (p) {
-    AiProvider.groq => 'https://api.groq.com/openai/v1',
-    AiProvider.openrouter => 'https://openrouter.ai/api/v1',
-    _ =>
-      (customBase == null || customBase.trim().isEmpty)
-          ? 'https://api.groq.com/openai/v1'
-          : customBase.trim().replaceAll(RegExp(r'/$'), ''),
-  };
+  static String _openAiBase(AiProvider p, String? customBase) {
+    final raw = customBase?.trim() ?? '';
+    if (raw.isNotEmpty) {
+      final uri = Uri.tryParse(raw);
+      final okHost =
+          uri != null &&
+          (uri.scheme == 'https' ||
+              (uri.scheme == 'http' &&
+                  (uri.host == 'localhost' || uri.host == '127.0.0.1')));
+      if (!okHost) {
+        throw IntegrationException(
+          'Custom AI base URL must be https://… / https ලිපිනයක් දාන්න.',
+        );
+      }
+    }
+    return switch (p) {
+      AiProvider.groq => 'https://api.groq.com/openai/v1',
+      AiProvider.openrouter => 'https://openrouter.ai/api/v1',
+      _ =>
+        (customBase == null || customBase.trim().isEmpty)
+            ? 'https://api.groq.com/openai/v1'
+            : customBase.trim().replaceAll(RegExp(r'/+$'), ''),
+    };
+  }
 
   /// Validates a key against the provider. Returns a short OK message.
   static Future<String> testConnection(

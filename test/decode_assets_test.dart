@@ -15,7 +15,9 @@ void main() {
             final out = File(entity.path.substring(0, entity.path.length - 4));
             out.parent.createSync(recursive: true);
             out.writeAsBytesSync(
-              base64Decode(entity.readAsStringSync().replaceAll(RegExp(r'\s'), '')),
+              base64Decode(
+                entity.readAsStringSync().replaceAll(RegExp(r'\s'), ''),
+              ),
             );
             decoded++;
             entity.deleteSync();

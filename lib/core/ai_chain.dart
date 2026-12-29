@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'integrations.dart';
 
 /// AI fallback chain with automatic switching.
@@ -51,13 +53,28 @@ class AiChain {
 
   /// Tries each attempt in order. Returns null when every provider is in
   /// cooldown or fails — caller then uses the on-device assistant.
+  /// Hard overall deadline so chat never hangs >~28s however many
+  /// providers are tried (each provider also has its own HTTP timeout).
+  static const overallDeadline = Duration(seconds: 28);
+
+  Future<void> _saveCooldownSafe(String id, int until) async {
+    try {
+      await saveCooldown(id, until).timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // Persisting a cooldown must never break the fallback chain.
+    }
+  }
+
   Future<AiChainResult?> ask(List<AiAttempt> attempts) async {
     final tried = <String>[];
+    final deadline = _now().add(overallDeadline);
     for (final attempt in attempts) {
       if (inCooldown(attempt.id)) continue;
+      final remaining = deadline.difference(_now());
+      if (remaining <= const Duration(milliseconds: 500)) break;
       tried.add(attempt.id);
       try {
-        final text = await attempt.run();
+        final text = await attempt.run().timeout(remaining);
         if (text.trim().isEmpty) continue;
         return AiChainResult(text, attempt.id, attempt.label, tried);
       } on IntegrationException catch (e) {
@@ -71,14 +88,14 @@ class AiChain {
             .add(Duration(seconds: seconds))
             .millisecondsSinceEpoch;
         cooldowns[attempt.id] = until;
-        await saveCooldown(attempt.id, until);
+        await _saveCooldownSafe(attempt.id, until);
         continue;
       } catch (_) {
         final until = _now()
             .add(const Duration(minutes: 2))
             .millisecondsSinceEpoch;
         cooldowns[attempt.id] = until;
-        await saveCooldown(attempt.id, until);
+        await _saveCooldownSafe(attempt.id, until);
         continue;
       }
     }
@@ -89,10 +106,11 @@ class AiChain {
 /// Orders provider ids by the user's saved priority, appending any
 /// providers not yet in the list in their default order.
 List<String> orderByPriority(List<String> allIds, String? savedPriority) {
+  final seen = <String>{};
   final saved = (savedPriority ?? '')
       .split(',')
       .map((e) => e.trim())
-      .where(allIds.contains)
+      .where((e) => allIds.contains(e) && seen.add(e))
       .toList();
   return [...saved, ...allIds.where((id) => !saved.contains(id))];
 }
@@ -106,7 +124,12 @@ Future<AiChainResult> askWithFallback(
 }) async {
   final result = await chain.ask(attempts);
   if (result != null) return result;
-  final text = await onDevice();
+  var text = '';
+  try {
+    text = await onDevice().timeout(const Duration(seconds: 5));
+  } catch (_) {
+    text = '';
+  }
   return AiChainResult(
     text.trim().isEmpty
         ? 'සමාවෙන්න, දැන් උත්තර දෙන්න බැරි වුණා. නැවත උත්සාහ කරන්න.'

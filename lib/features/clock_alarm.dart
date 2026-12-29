@@ -11,6 +11,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../core/app_state.dart';
 import '../core/notifications.dart';
+import 'generic_module.dart' show confirmDialog;
 
 const _zoneChoices = [
   'Asia/Tokyo',
@@ -101,10 +102,14 @@ class WorldClockCard extends ConsumerStatefulWidget {
 
 class _WorldClockCardState extends ConsumerState<WorldClockCard> {
   Timer? _timer;
+  static bool _tzReady = false;
   @override
   void initState() {
     super.initState();
-    tzdata.initializeTimeZones();
+    if (!_tzReady) {
+      tzdata.initializeTimeZones();
+      _tzReady = true;
+    }
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -128,9 +133,9 @@ class _WorldClockCardState extends ConsumerState<WorldClockCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              '🌍 ලෝක ඔරලෝසුව World clock',
-              style: TextStyle(fontWeight: FontWeight.bold),
+            Text(
+              app.l.tr('🌍 ලෝක ඔරලෝසුව', '🌍 World clock', '🌍 世界時計'),
+              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
             Wrap(
@@ -197,13 +202,34 @@ class ClockScreen extends ConsumerStatefulWidget {
 }
 
 class _ClockScreenState extends ConsumerState<ClockScreen> {
+  Future<List<Map<String, Object?>>>? _future;
+  int _loadedRevision = -1;
+
+  List<int> _daysOf(Map<String, Object?> extra) {
+    final raw = extra['days'];
+    if (raw is! List) return const [];
+    return raw
+        .map((e) => e is num ? e.toInt() : int.tryParse('$e'))
+        .whereType<int>()
+        .where((d) => d >= 1 && d <= 7)
+        .toList();
+  }
+
+  Future<void> _cancelAlarm(int id) async {
+    for (var d = 1; d <= 7; d++) {
+      await NotificationService.cancel(800000 + id * 10 + d);
+    }
+  }
+
   Future<void> _scheduleAlarm(AppState app, Map<String, Object?> alarm) async {
+    final alarmId = alarm['id'];
+    if (alarmId is! int) return;
     final extra = _extra(alarm);
     final parts = '${alarm['date']}'.split(':');
     if (parts.length != 2) return;
-    final hour = int.tryParse(parts[0]) ?? 7;
-    final minute = int.tryParse(parts[1]) ?? 0;
-    final days = (extra['days'] as List?)?.cast<int>() ?? const <int>[];
+    final hour = (int.tryParse(parts[0]) ?? 7).clamp(0, 23);
+    final minute = (int.tryParse(parts[1]) ?? 0).clamp(0, 59);
+    final days = _daysOf(extra);
     final snooze = (extra['snooze'] as num?)?.toInt() ?? 10;
     final sound = '${extra['sound'] ?? 'default'}';
     final vibration = extra['vibration'] != false;
@@ -225,8 +251,8 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
       if (!candidate.isAfter(now)) continue;
       if (days.isNotEmpty && !days.contains(candidate.weekday)) continue;
       final result = await NotificationService.scheduleAlarm(
-        id: 800000 + (alarm['id'] as int) * 10 + candidate.weekday,
-        title: '${alarm['title']}',
+        id: 800000 + alarmId * 10 + candidate.weekday,
+        title: '${alarm['title'] ?? 'Alarm'}',
         when: candidate,
         snoozeMinutes: snooze,
         sound: sound,
@@ -242,8 +268,16 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
         SnackBar(
           content: Text(
             scheduled > 0
-                ? 'එලාමය සකසා ඇත ($mode, $scheduled) Alarm scheduled'
-                : 'එලාමය සැකසීමට නොහැකි විය — අවසර පරීක්ෂා කරන්න',
+                ? app.l.tr(
+                    'එලාමය සකසා ඇත ($mode, $scheduled)',
+                    'Alarm scheduled ($mode, $scheduled)',
+                    'アラームを設定しました（$mode、$scheduled件）',
+                  )
+                : app.l.tr(
+                    'එලාමය සැකසීමට නොහැකි විය — අවසර පරීක්ෂා කරන්න',
+                    'Could not schedule the alarm — check permissions',
+                    'アラームを設定できませんでした。権限を確認してください',
+                  ),
           ),
         ),
       );
@@ -263,6 +297,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
     AppState app, [
     Map<String, Object?>? existing,
   ]) async {
+    if (app.db == null) return;
     final extra = existing == null ? <String, Object?>{} : _extra(existing);
     final label = TextEditingController(
       text: '${existing?['title'] ?? 'Wake up'}',
@@ -271,38 +306,65 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
     final parts = '${existing?['date'] ?? ''}'.split(':');
     if (parts.length == 2) {
       time = TimeOfDay(
-        hour: int.tryParse(parts[0]) ?? 7,
-        minute: int.tryParse(parts[1]) ?? 0,
+        hour: (int.tryParse(parts[0]) ?? 7).clamp(0, 23),
+        minute: (int.tryParse(parts[1]) ?? 0).clamp(0, 59),
       );
     }
-    var days = <int>{...((extra['days'] as List?)?.cast<int>() ?? const [])};
+    var days = <int>{..._daysOf(extra)};
     var snooze = (extra['snooze'] as num?)?.toInt() ?? 10;
+    if (![5, 10, 15, 30].contains(snooze)) snooze = 10;
     var sound = '${extra['sound'] ?? 'default'}';
+    if (!sound.startsWith('file:') &&
+        !['default', 'beep', 'chime', 'bell'].contains(sound)) {
+      sound = 'default';
+    }
     var vibration = extra['vibration'] != false;
     var voice = extra['voice'] == true;
+    var saving = false;
+    final dayNames = [
+      app.l.tr('සඳු', 'Mon', '月'),
+      app.l.tr('අඟ', 'Tue', '火'),
+      app.l.tr('බදා', 'Wed', '水'),
+      app.l.tr('බ්‍රහ', 'Thu', '木'),
+      app.l.tr('සිකු', 'Fri', '金'),
+      app.l.tr('සෙන', 'Sat', '土'),
+      app.l.tr('ඉරි', 'Sun', '日'),
+    ];
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
-          title: const Text('එලාමය Alarm'),
+          insetPadding: EdgeInsets.fromLTRB(
+            16,
+            24,
+            16,
+            24 + MediaQuery.of(ctx).viewInsets.bottom,
+          ),
+          title: Text(app.l.tr('එලාමය', 'Alarm', 'アラーム')),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
                   controller: label,
-                  decoration: const InputDecoration(labelText: 'නම Label'),
+                  decoration: InputDecoration(
+                    labelText: app.l.tr('නම', 'Label', '名前'),
+                  ),
                 ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('වේලාව ${time.format(ctx)}'),
+                  title: Text(
+                    '${app.l.tr('වේලාව', 'Time', '時刻')} ${time.format(ctx)}',
+                  ),
                   trailing: const Icon(Icons.schedule),
                   onTap: () async {
                     final picked = await showTimePicker(
                       context: ctx,
                       initialTime: time,
                     );
-                    if (picked != null) setS(() => time = picked);
+                    if (picked != null && ctx.mounted) {
+                      setS(() => time = picked);
+                    }
                   },
                 ),
                 Wrap(
@@ -310,10 +372,7 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
                   children: [
                     for (var d = 1; d <= 7; d++)
                       FilterChip(
-                        label: Text(
-                          ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d -
-                              1],
-                        ),
+                        label: Text(dayNames[d - 1]),
                         selected: days.contains(d),
                         onSelected: (v) =>
                             setS(() => v ? days.add(d) : days.remove(d)),
@@ -322,7 +381,14 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
                 ),
                 DropdownButtonFormField<int>(
                   initialValue: snooze,
-                  decoration: const InputDecoration(labelText: 'Snooze (min)'),
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: app.l.tr(
+                      'Snooze (මිනිත්තු)',
+                      'Snooze (min)',
+                      'スヌーズ（分）',
+                    ),
+                  ),
                   items: [
                     for (final m in [5, 10, 15, 30])
                       DropdownMenuItem(value: m, child: Text('$m')),
@@ -331,126 +397,203 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
                 ),
                 DropdownButtonFormField<String>(
                   initialValue: sound.startsWith('file:') ? 'file' : sound,
-                  decoration: const InputDecoration(labelText: 'ශබ්දය Sound'),
-                  items: const [
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: app.l.tr('ශබ්දය', 'Sound', '音'),
+                  ),
+                  items: [
                     DropdownMenuItem(
                       value: 'default',
-                      child: Text('දුරකථනයේ එලාම් ශබ්දය Phone default'),
+                      child: Text(
+                        app.l.tr(
+                          'දුරකථනයේ එලාම් ශබ්දය',
+                          'Phone default',
+                          '端末のデフォルト',
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                    DropdownMenuItem(value: 'beep', child: Text('Beep (app)')),
+                    DropdownMenuItem(
+                      value: 'beep',
+                      child: Text(app.l.tr('Beep (ඇප්)', 'Beep (app)', 'ビープ')),
+                    ),
                     DropdownMenuItem(
                       value: 'chime',
-                      child: Text('Chime (app)'),
+                      child: Text(
+                        app.l.tr('Chime (ඇප්)', 'Chime (app)', 'チャイム'),
+                      ),
                     ),
-                    DropdownMenuItem(value: 'bell', child: Text('Bell (app)')),
+                    DropdownMenuItem(
+                      value: 'bell',
+                      child: Text(app.l.tr('Bell (ඇප්)', 'Bell (app)', 'ベル')),
+                    ),
                     DropdownMenuItem(
                       value: 'file',
-                      child: Text('මගේ audio ගොනුව My file…'),
+                      child: Text(
+                        app.l.tr(
+                          'මගේ audio ගොනුව…',
+                          'My audio file…',
+                          '自分の音声ファイル…',
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ],
                   onChanged: (v) async {
                     if (v == 'file') {
                       final f = await FilePicker.pickFile(type: FileType.audio);
-                      if (f?.path != null) {
+                      if (f?.path != null && ctx.mounted) {
                         setS(() => sound = 'file:${f!.path}');
                       }
-                    } else {
+                    } else if (ctx.mounted) {
                       setS(() => sound = v ?? 'default');
                     }
                   },
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('කම්පනය Vibration'),
+                  title: Text(app.l.tr('කම්පනය', 'Vibration', 'バイブレーション')),
                   value: vibration,
                   onChanged: (v) => setS(() => vibration = v),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('හඬ එලාමය Voice alarm (TTS)'),
-                  subtitle: const Text(
-                    'ඇප් එක විවෘතව තිබෙන විට නම කතා කරයි; පසුබිමේ Android සීමා ඇත.',
+                  title: Text(
+                    app.l.tr(
+                      'හඬ එලාමය (TTS)',
+                      'Voice alarm (TTS)',
+                      '音声アラーム（TTS）',
+                    ),
+                  ),
+                  subtitle: Text(
+                    app.l.tr(
+                      'ඇප් එක විවෘතව තිබෙන විට නම කතා කරයි; පසුබිමේ Android සීමා ඇත.',
+                      'Speaks the label while the app is open; Android limits apply in the background.',
+                      'アプリを開いているときに名前を読み上げます。バックグラウンドではAndroidの制限があります。',
+                    ),
                   ),
                   value: voice,
                   onChanged: (v) => setS(() => voice = v),
                 ),
-                Row(
-                  children: [
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('අහන්න Preview'),
-                      onPressed: () async {
-                        if (voice) {
-                          final tts = FlutterTts();
-                          await tts.setLanguage('si-LK');
-                          await tts.speak(label.text);
-                        } else {
-                          await NotificationService.scheduleAlarm(
-                            id: 899999,
-                            title: 'Preview: ${label.text}',
-                            when: DateTime.now().add(
-                              const Duration(seconds: 2),
-                            ),
-                            snoozeMinutes: snooze,
-                            sound: sound,
-                            vibration: vibration,
-                          );
-                        }
-                      },
-                    ),
-                  ],
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.play_arrow),
+                    label: Text(app.l.tr('අහන්න', 'Preview', 'プレビュー')),
+                    onPressed: () async {
+                      if (voice) {
+                        final tts = FlutterTts();
+                        await tts.setLanguage(
+                          app.language == 'ja'
+                              ? 'ja-JP'
+                              : app.language == 'en'
+                              ? 'en-US'
+                              : 'si-LK',
+                        );
+                        await tts.speak(label.text);
+                      } else {
+                        await NotificationService.scheduleAlarm(
+                          id: 899999,
+                          title: 'Preview: ${label.text}',
+                          when: DateTime.now().add(const Duration(seconds: 2)),
+                          snoozeMinutes: snooze,
+                          sound: sound,
+                          vibration: vibration,
+                        );
+                      }
+                    },
+                  ),
                 ),
               ],
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('අවලංගු කරන්න'),
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: Text(app.l.t('cancel')),
             ),
             FilledButton(
-              onPressed: () async {
-                final row = <String, Object?>{
-                  'title': label.text.trim().isEmpty
-                      ? 'Alarm'
-                      : label.text.trim(),
-                  'date':
-                      '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
-                  'status': 'enabled',
-                  'extra': jsonEncode({
-                    'days': days.toList()..sort(),
-                    'snooze': snooze,
-                    'sound': sound,
-                    'vibration': vibration,
-                    'voice': voice,
-                  }),
-                };
-                int id;
-                if (existing == null) {
-                  id = await app.db!.insert('alarms', row);
-                } else {
-                  id = existing['id'] as int;
-                  await app.db!.update('alarms', id, row);
-                }
-                await NotificationService.requestPermission();
-                await _scheduleAlarm(app, {...row, 'id': id});
-                app.bump();
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-              child: const Text('සුරකින්න'),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      // Guard against double-tap inserting twice.
+                      setS(() => saving = true);
+                      try {
+                        final row = <String, Object?>{
+                          'title': label.text.trim().isEmpty
+                              ? 'Alarm'
+                              : label.text.trim(),
+                          'date':
+                              '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
+                          'status': 'enabled',
+                          'extra': jsonEncode({
+                            'days': days.toList()..sort(),
+                            'snooze': snooze,
+                            'sound': sound,
+                            'vibration': vibration,
+                            'voice': voice,
+                          }),
+                        };
+                        int id;
+                        final existingId = existing?['id'];
+                        if (existing == null || existingId is! int) {
+                          id = await app.db!.insert('alarms', row);
+                        } else {
+                          id = existingId;
+                          await app.db!.update('alarms', id, row);
+                          await _cancelAlarm(id);
+                        }
+                        await NotificationService.requestPermission();
+                        await _scheduleAlarm(app, {...row, 'id': id});
+                        app.bump();
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setS(() => saving = false);
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                app.l.tr(
+                                  'සුරැකීමට නොහැකි විය: $e',
+                                  'Could not save: $e',
+                                  '保存できませんでした: $e',
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                      }
+                    },
+              child: Text(app.l.t('save')),
             ),
           ],
         ),
       ),
     );
+    label.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
     final zones = worldZones(app);
+    if (app.db == null) {
+      return Center(
+        child: Text(
+          app.l.tr(
+            'දත්ත ගබඩාව විවෘත වී නැත.',
+            'Database is not open.',
+            'データベースが開いていません。',
+          ),
+        ),
+      );
+    }
+    if (_future == null || _loadedRevision != app.revision) {
+      _loadedRevision = app.revision;
+      _future = app.db!.list('alarms');
+    }
     return ListView(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
       children: [
         const WorldClockCard(),
         Wrap(
@@ -461,9 +604,11 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
                 label: Text(z.split('/').last),
                 selected: zones.contains(z),
                 onSelected: (v) async {
-                  final next = [...zones];
+                  // Read fresh zones: rapid toggles must not overwrite
+                  // each other from a stale build-time list.
+                  final next = [...worldZones(app)];
                   if (v) {
-                    next.add(z);
+                    if (!next.contains(z)) next.add(z);
                   } else {
                     next.remove(z);
                   }
@@ -475,36 +620,46 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
         const Divider(),
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
-                '⏰ එලාම් Alarms',
-                style: TextStyle(fontWeight: FontWeight.bold),
+                app.l.tr('⏰ එලාම්', '⏰ Alarms', '⏰ アラーム'),
+                style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
             FilledButton.icon(
               icon: const Icon(Icons.alarm_add),
-              label: const Text('එකතු කරන්න'),
+              label: Text(app.l.t('add')),
               onPressed: () => _editAlarm(app),
             ),
           ],
         ),
         FutureBuilder<List<Map<String, Object?>>>(
-          key: ValueKey(app.revision),
-          future: app.db!.list('alarms'),
+          future: _future,
           builder: (context, snap) {
+            if (snap.hasError) {
+              return FilledButton(
+                onPressed: () => setState(() {
+                  _future = null;
+                  _loadedRevision = -1;
+                }),
+                child: Text(app.l.tr('නැවත උත්සාහ කරන්න', 'Retry', '再試行')),
+              );
+            }
             if (!snap.hasData) return const LinearProgressIndicator();
             if (snap.data!.isEmpty) {
-              return const Text('එලාම් නැත. No alarms yet.');
+              return Text(
+                app.l.tr('එලාම් නැත.', 'No alarms yet.', 'アラームはまだありません。'),
+              );
             }
             return Column(
               children: [
                 for (final a in snap.data!)
                   ListTile(
                     leading: const Icon(Icons.alarm),
-                    title: Text('${a['date']} · ${a['title']}'),
+                    title: Text('${a['date'] ?? ''} · ${a['title'] ?? ''}'),
                     subtitle: Text(
-                      'Sound: ${_extra(a)['sound'] ?? 'default'} · '
-                      'Snooze: ${_extra(a)['snooze'] ?? 10} min',
+                      '${app.l.tr('ශබ්දය', 'Sound', '音')}: ${_extra(a)['sound'] ?? 'default'} · '
+                      'Snooze: ${_extra(a)['snooze'] ?? 10} ${app.l.tr('මිනි', 'min', '分')}',
                     ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -512,17 +667,15 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
                         Switch(
                           value: a['status'] == 'enabled',
                           onChanged: (v) async {
-                            await app.db!.update('alarms', a['id'] as int, {
+                            final id = a['id'];
+                            if (id is! int) return;
+                            await app.db!.update('alarms', id, {
                               'status': v ? 'enabled' : 'disabled',
                             });
                             if (v) {
                               await _scheduleAlarm(app, a);
                             } else {
-                              for (var d = 1; d <= 7; d++) {
-                                await NotificationService.cancel(
-                                  800000 + (a['id'] as int) * 10 + d,
-                                );
-                              }
+                              await _cancelAlarm(id);
                             }
                             app.bump();
                           },
@@ -530,8 +683,18 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
                         IconButton(
                           icon: const Icon(Icons.delete),
                           onPressed: () async {
-                            await app.db!.delete('alarms', a['id'] as int);
-                            app.bump();
+                            final id = a['id'];
+                            if (id is! int) return;
+                            if (await confirmDialog(
+                                  context,
+                                  app.l.t('delete'),
+                                  '${a['date'] ?? ''} · ${a['title'] ?? ''}',
+                                ) &&
+                                context.mounted) {
+                              // Cancel first so a deleted alarm never fires.
+                              await _cancelAlarm(id);
+                              await app.deleteWithTrash('alarms', a);
+                            }
                           },
                         ),
                       ],
@@ -542,12 +705,13 @@ class _ClockScreenState extends ConsumerState<ClockScreen> {
             );
           },
         ),
-        const Text(
-          'සටහන: Android හි exact alarm අවසරය නැත්නම් inexact ලෙස '
-          'සැකසේ. ශබ්දය notification channel එකෙන් එයි; channel '
-          'ශබ්දය පසුව වෙනස් කළ නොහැකි නිසා ශබ්දයක් සඳහා වෙනම '
-          'channel එකක් භාවිතා කරයි.',
-          style: TextStyle(fontSize: 12),
+        Text(
+          app.l.tr(
+            'සටහන: Android හි exact alarm අවසරය නැත්නම් inexact ලෙස සැකසේ. ශබ්දය notification channel එකෙන් එයි; channel ශබ්දය පසුව වෙනස් කළ නොහැකි නිසා ශබ්දයක් සඳහා වෙනම channel එකක් භාවිතා කරයි.',
+            'Note: without Android exact-alarm permission, alarms are scheduled inexact. Sound comes from the notification channel; a separate channel is used per sound because channel sound cannot be changed later.',
+            '注：Androidの正確なアラーム権限がない場合、不正確なスケジュールになります。音は通知チャンネルから再生され、後から変更できないため音ごとに別チャンネルを使います。',
+          ),
+          style: const TextStyle(fontSize: 12),
         ),
       ],
     );

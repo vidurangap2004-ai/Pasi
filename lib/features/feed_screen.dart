@@ -30,11 +30,19 @@ class FeedScreen extends ConsumerStatefulWidget {
 }
 
 class _FeedState extends ConsumerState<FeedScreen> {
+  Future<Map<String, List<Map<String, Object?>>>>? _future;
+  int? _futureRevision;
+  Map<String, List<Map<String, Object?>>>? _lastData;
+  final Set<String> _saving = {};
+
   Map<String, double> _profile(AppState app) {
     try {
-      return (jsonDecode(app.settings['feed_profile'] ?? '{}') as Map).map(
-        (k, v) => MapEntry('$k', (v as num).toDouble()),
-      );
+      final decoded = jsonDecode(app.settings['feed_profile'] ?? '{}');
+      if (decoded is! Map) return {};
+      return {
+        for (final e in decoded.entries)
+          if (e.value is num) '${e.key}': (e.value as num).toDouble(),
+      };
     } catch (_) {
       return {};
     }
@@ -61,6 +69,7 @@ class _FeedState extends ConsumerState<FeedScreen> {
   ) {
     final now = DateTime.now();
     final dayIndex = now.difference(DateTime(now.year)).inDays;
+    if (vocabData.isEmpty || grammarData.isEmpty) return const [];
     final vocab = vocabData[dayIndex % vocabData.length];
     final grammar = grammarData[dayIndex % grammarData.length];
     final cards = <FeedCard>[
@@ -69,7 +78,8 @@ class _FeedState extends ConsumerState<FeedScreen> {
         type: 'word',
         topic: 'japanese',
         icon: '🎌',
-        title: 'අද වචනය: ${vocab.word} (${vocab.reading})',
+        title:
+            '${app.l.tr('අද වචනය', "Today's word", '今日の単語')}: ${vocab.word} (${vocab.reading})',
         body: '${vocab.si} · ${vocab.en}\n${vocab.example}',
         createdAt: now,
         usefulness: 5,
@@ -80,7 +90,7 @@ class _FeedState extends ConsumerState<FeedScreen> {
         type: 'grammar',
         topic: 'japanese',
         icon: '📝',
-        title: 'ව්‍යාකරණ: ${grammar.pattern}',
+        title: '${app.l.tr('ව්‍යාකරණ', 'Grammar', '文法')}: ${grammar.pattern}',
         body: '${grammar.si}\n${grammar.example}',
         createdAt: now,
         usefulness: 4,
@@ -137,7 +147,7 @@ class _FeedState extends ConsumerState<FeedScreen> {
         type: 'digest',
         topic: 'finance',
         icon: '📰',
-        title: 'දෛනික සාරාංශය Daily digest',
+        title: app.l.tr('දෛනික සාරාංශය', 'Daily digest', '今日のまとめ'),
         body:
             'මෙම මාසය: ආදායම ${formatMoney(month.income, app.currency)}, '
             'වියදම ${formatMoney(month.expense, app.currency)}, '
@@ -160,22 +170,44 @@ class _FeedState extends ConsumerState<FeedScreen> {
     final dismissedIds = (app.settings['feed_dismissed'] ?? '')
         .split(',')
         .toSet();
+    if (app.db == null) {
+      return Center(child: Text(app.l.t('noData')));
+    }
+    if (_future == null || _futureRevision != app.revision) {
+      _futureRevision = app.revision;
+      _future = () async {
+        final lists = await Future.wait([
+          app.db!.list('transactions'),
+          app.db!.list('budgets'),
+          app.db!.list('bills'),
+          app.db!.list('documents'),
+          app.db!.list('study_progress'),
+          app.db!.list('habits'),
+          app.db!.list('work_shifts'),
+          app.db!.list('transport_routes'),
+        ]);
+        const keys = [
+          'tx',
+          'budgets',
+          'bills',
+          'docs',
+          'progress',
+          'habits',
+          'shifts',
+          'routes',
+        ];
+        return {for (var i = 0; i < keys.length; i++) keys[i]: lists[i]};
+      }();
+    }
     return FutureBuilder<Map<String, List<Map<String, Object?>>>>(
-      key: ValueKey(app.revision),
-      future: () async {
-        return <String, List<Map<String, Object?>>>{
-          'tx': await app.db!.list('transactions'),
-          'budgets': await app.db!.list('budgets'),
-          'bills': await app.db!.list('bills'),
-          'docs': await app.db!.list('documents'),
-          'progress': await app.db!.list('study_progress'),
-          'habits': await app.db!.list('habits'),
-          'shifts': await app.db!.list('work_shifts'),
-          'routes': await app.db!.list('transport_routes'),
-        };
-      }(),
+      future: _future,
+      // Keep showing previous cards while a revision reload runs, so
+      // like/dismiss feedback does not flash a spinner (reload loop feel).
+      initialData: _lastData,
       builder: (context, snap) {
+        if (snap.hasData) _lastData = snap.data;
         if (!snap.hasData) {
+          if (snap.hasError) return Center(child: Text(app.l.t('noData')));
           return const Center(child: CircularProgressIndicator());
         }
         final cards = _localCards(
@@ -192,12 +224,15 @@ class _FeedState extends ConsumerState<FeedScreen> {
         return ListView(
           padding: const EdgeInsets.all(12),
           children: [
-            const ListTile(
-              leading: MiraMascot(size: 52),
-              title: Text('MyLife Feed'),
+            ListTile(
+              leading: const MiraMascot(size: 52),
+              title: Text(app.l.t('feed')),
               subtitle: Text(
-                'විනිවිද පෙනෙන algorithm එකක් — ඔබේ profile එක '
-                'දුරකථනයේ පමණි, dark patterns නැත.',
+                app.l.tr(
+                  'විනිවිද පෙනෙන algorithm එකක් — profile එක දුරකථනයේ පමණි.',
+                  'Transparent algorithm — your profile stays on this phone.',
+                  '透明なアルゴリズム — プロフィールは端末内のみ。',
+                ),
               ),
             ),
             Wrap(
@@ -205,7 +240,15 @@ class _FeedState extends ConsumerState<FeedScreen> {
               children: [
                 for (final topic in feedTopics)
                   FilterChip(
-                    label: Text(topic),
+                    label: Text(switch (topic) {
+                      'japanese' => app.l.tr('ජපන්', 'Japanese', '日本語'),
+                      'finance' => app.l.t('finance'),
+                      'study' => app.l.tr('අධ්‍යාපනය', 'Study', '学習'),
+                      'weather' => app.l.tr('කාලගුණය', 'Weather', '天気'),
+                      'transport' => app.l.t('transport'),
+                      'habits' => app.l.t('habits'),
+                      _ => topic,
+                    }),
                     selected: topics.contains(topic),
                     onSelected: (v) async {
                       final next = {...topics};
@@ -215,26 +258,40 @@ class _FeedState extends ConsumerState<FeedScreen> {
                   ),
               ],
             ),
-            Row(
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Text('Smart'),
+                Text(app.l.tr('ස්මාර්ට්', 'Smart', 'スマート')),
                 Switch(
                   value: app.settings['feed_chronological'] != 'true',
                   onChanged: (v) =>
                       app.setSetting('feed_chronological', '${!v}'),
                 ),
-                const Text('Chronological'),
-                const Spacer(),
+                Text(app.l.tr('කාලානුක්‍රමික', 'Chronological', '時系列')),
                 TextButton(
                   onPressed: () async {
                     await app.setSetting('feed_profile', '{}');
                     await app.setSetting('feed_dismissed', '');
                   },
-                  child: const Text('Profile reset'),
+                  child: Text(
+                    app.l.tr('Profile reset', 'Reset profile', 'プロフィールをリセット'),
+                  ),
                 ),
               ],
             ),
             const Divider(),
+            if (ranked.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  app.l.tr(
+                    'පෙන්වන්න කාඩ්පත් නැත. මාතෘකාවක් තෝරන්න හෝ profile reset කරන්න.',
+                    'No cards to show. Pick a topic or reset your profile.',
+                    '表示するカードがありません。トピックを選ぶかリセットしてください。',
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
             for (final scored in ranked)
               Card(
                 child: Padding(
@@ -262,17 +319,44 @@ class _FeedState extends ConsumerState<FeedScreen> {
                           ),
                           IconButton(
                             icon: const Icon(Icons.bookmark_border),
-                            tooltip: 'සුරකින්න Save',
-                            onPressed: () async {
-                              await _feedback(app, scored.card, 1);
-                              await app.db!.insert('library_items', {
-                                'title': scored.card.title,
-                                'category': 'Feed',
-                                'note': scored.card.body,
-                                'extra': '{}',
-                              });
-                              app.bump();
-                            },
+                            tooltip: app.l.t('save'),
+                            onPressed: _saving.contains(scored.card.id)
+                                ? null
+                                : () async {
+                                    if (app.db == null) return;
+                                    setState(() => _saving.add(scored.card.id));
+                                    try {
+                                      await _feedback(app, scored.card, 1);
+                                      await app.db!.insert('library_items', {
+                                        'title': scored.card.title,
+                                        'category': 'Feed',
+                                        'note': scored.card.body,
+                                        'extra': '{}',
+                                      });
+                                      app.bump();
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  app.l.tr(
+                                                    'සුරකින ලදී',
+                                                    'Saved',
+                                                    '保存しました',
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                      }
+                                    } catch (_) {
+                                    } finally {
+                                      if (mounted) {
+                                        setState(
+                                          () => _saving.remove(scored.card.id),
+                                        );
+                                      }
+                                    }
+                                  },
                           ),
                           IconButton(
                             icon: const Icon(Icons.visibility_off),
@@ -285,7 +369,7 @@ class _FeedState extends ConsumerState<FeedScreen> {
                               onPressed: () => widget.goTo(
                                 scored.card.action == 'study' ? 3 : 2,
                               ),
-                              child: const Text('අරින්න Open'),
+                              child: Text(app.l.tr('අරින්න', 'Open', '開く')),
                             ),
                         ],
                       ),

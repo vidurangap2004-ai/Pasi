@@ -25,38 +25,134 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatState extends ConsumerState<ChatScreen> {
   String? _openConversation;
+  Future<List<Map<String, Object?>>>? _future;
+  int? _futureRevision;
+  List<Map<String, Object?>>? _lastData;
 
   Future<void> _newConversation(AppState app) async {
+    if (app.db == null) return;
     final name = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('නව සංවාදය New conversation'),
-        content: TextField(
-          controller: name,
-          decoration: const InputDecoration(labelText: 'නම Name'),
+    String? error;
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            title: Text(app.l.tr('නව සංවාදය', 'New conversation', '新しい会話')),
+            content: Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+              ),
+              child: TextField(
+                controller: name,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: app.l.tr('නම', 'Name', '名前'),
+                  errorText: error,
+                ),
+                onSubmitted: (_) {
+                  if (name.text.trim().isEmpty) {
+                    setS(
+                      () => error = app.l.tr(
+                        'නමක් දාන්න.',
+                        'Enter a name.',
+                        '名前を入力してください。',
+                      ),
+                    );
+                  } else {
+                    Navigator.pop(ctx, true);
+                  }
+                },
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(app.l.t('cancel')),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (name.text.trim().isEmpty) {
+                    setS(
+                      () => error = app.l.tr(
+                        'නමක් දාන්න.',
+                        'Enter a name.',
+                        '名前を入力してください。',
+                      ),
+                    );
+                    return;
+                  }
+                  Navigator.pop(ctx, true);
+                },
+                child: Text(app.l.tr('ආරම්භ කරන්න', 'Start', '開始')),
+              ),
+            ],
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('අවලංගු කරන්න'),
+      );
+      if (ok != true || name.text.trim().isEmpty) return;
+      final title = name.text.trim();
+      // Conversations are keyed by title: reuse an existing one instead
+      // of creating a duplicate that silently merges message history.
+      final existing = await app.db!.list('communication_items');
+      final duplicate = existing.any(
+        (r) => r['category'] == 'Chat' && '${r['title']}' == title,
+      );
+      if (!duplicate) {
+        await app.db!.insert('communication_items', {
+          'title': title,
+          'category': 'Chat',
+          'status': 'local',
+          'extra': '{}',
+        });
+        app.bump();
+      }
+      if (mounted) setState(() => _openConversation = title);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              app.l.tr(
+                'සංවාදය සාදන්න බැරි වුණා.',
+                'Could not create conversation.',
+                '会話を作成できませんでした。',
+              ),
+            ),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('ආරම්භ කරන්න'),
-          ),
-        ],
+        );
+      }
+    } finally {
+      name.dispose();
+    }
+  }
+
+  Future<void> _deleteConversation(
+    AppState app,
+    Map<String, Object?> chat,
+  ) async {
+    if (app.db == null || chat['id'] is! num) return;
+    final title = '${chat['title'] ?? ''}';
+    final ok = await confirmDialog(
+      context,
+      app.l.t('delete'),
+      app.l.tr(
+        '"$title" සංවාදය සහ එහි පණිවිඩ මකන්නද?',
+        'Delete conversation "$title" and its messages?',
+        '会話「$title」とそのメッセージを削除しますか？',
       ),
     );
-    if (ok != true || name.text.trim().isEmpty) return;
-    await app.db!.insert('communication_items', {
-      'title': name.text.trim(),
-      'category': 'Chat',
-      'status': 'local',
-      'extra': '{}',
-    });
-    app.bump();
-    setState(() => _openConversation = name.text.trim());
+    if (!ok) return;
+    try {
+      final msgs = await app.db!.list('chat_messages');
+      for (final m in msgs.where((m) => '${m['title']}' == title)) {
+        if (m['id'] is num) {
+          await app.db!.delete('chat_messages', (m['id'] as num).toInt());
+        }
+      }
+      await app.db!.delete('communication_items', (chat['id'] as num).toInt());
+      app.bump();
+    } catch (_) {}
   }
 
   @override
@@ -68,10 +164,19 @@ class _ChatState extends ConsumerState<ChatScreen> {
         onBack: () => setState(() => _openConversation = null),
       );
     }
+    if (app.db == null) return Center(child: Text(app.l.t('noData')));
+    if (_future == null || _futureRevision != app.revision) {
+      _futureRevision = app.revision;
+      _future = app.db!.list('communication_items');
+    }
     return FutureBuilder<List<Map<String, Object?>>>(
-      key: ValueKey(app.revision),
-      future: app.db!.list('communication_items'),
+      future: _future,
+      initialData: _lastData,
       builder: (context, snap) {
+        if (snap.hasData) _lastData = snap.data;
+        if (!snap.hasData && !snap.hasError) {
+          return const Center(child: CircularProgressIndicator());
+        }
         final chats = (snap.data ?? [])
             .where((r) => r['category'] == 'Chat')
             .toList();
@@ -92,18 +197,34 @@ class _ChatState extends ConsumerState<ChatScreen> {
             ),
             FilledButton.icon(
               icon: const Icon(Icons.chat),
-              label: const Text('නව සංවාදය New chat'),
+              label: Text(app.l.tr('නව සංවාදය', 'New chat', '新しいチャット')),
               onPressed: () => _newConversation(app),
             ),
-            if (chats.isEmpty) const Text('සංවාද නැත. No conversations yet.'),
+            if (chats.isEmpty)
+              Text(
+                app.l.tr('සංවාද නැත.', 'No conversations yet.', '会話がまだありません。'),
+              ),
             for (final c in chats)
               ListTile(
-                leading: CircleAvatar(child: Text('${c['title']}'[0])),
-                title: Text('${c['title']}'),
-                subtitle: const Text('Local · දුරකථනය තුළ'),
-                trailing: const Icon(Icons.chevron_right),
+                leading: CircleAvatar(
+                  child: Text(
+                    '${c['title'] ?? '?'}'.trim().isEmpty
+                        ? '?'
+                        : '${c['title']}'.trim()[0],
+                  ),
+                ),
+                title: Text('${c['title'] ?? ''}'),
+                subtitle: Text(
+                  app.l.tr('දුරකථනය තුළ පමණි', 'Local only', '端末内のみ'),
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  tooltip: app.l.t('delete'),
+                  onPressed: () => _deleteConversation(app, c),
+                ),
                 onTap: () =>
                     setState(() => _openConversation = '${c['title']}'),
+                onLongPress: () => _deleteConversation(app, c),
               ),
             const Divider(),
             const _TelegramBotCard(),
@@ -125,6 +246,10 @@ class _ConversationView extends ConsumerStatefulWidget {
 
 class _ConversationState extends ConsumerState<_ConversationView> {
   final _input = TextEditingController();
+  Future<List<Map<String, Object?>>>? _future;
+  int? _futureRevision;
+  List<Map<String, Object?>>? _lastData;
+  bool _sending = false;
   @override
   void dispose() {
     _input.dispose();
@@ -133,17 +258,24 @@ class _ConversationState extends ConsumerState<_ConversationView> {
 
   Future<void> _sendLocal(AppState app) async {
     final text = _input.text.trim();
-    if (text.isEmpty) return;
-    await app.db!.insert('chat_messages', {
-      'title': widget.name,
-      'category': 'me',
-      'status': 'saved-local', // ✓ saved on device; not delivered
-      'date': DateTime.now().toIso8601String(),
-      'note': text,
-      'extra': '{}',
-    });
+    if (text.isEmpty || _sending || app.db == null) return;
+    setState(() => _sending = true);
     _input.clear();
-    app.bump();
+    try {
+      await app.db!.insert('chat_messages', {
+        'title': widget.name,
+        'category': 'me',
+        'status': 'saved-local', // ✓ saved on device; not delivered
+        'date': DateTime.now().toIso8601String(),
+        'note': text,
+        'extra': '{}',
+      });
+      app.bump();
+    } catch (_) {
+      if (mounted && _input.text.isEmpty) _input.text = text;
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   Future<void> _shareVia(String service, String text) async {
@@ -192,51 +324,76 @@ class _ConversationState extends ConsumerState<_ConversationView> {
           ),
         ),
         Expanded(
-          child: FutureBuilder<List<Map<String, Object?>>>(
-            key: ValueKey(app.revision),
-            future: app.db!.list('chat_messages', orderBy: 'id ASC'),
-            builder: (context, snap) {
-              final msgs = (snap.data ?? [])
-                  .where((m) => m['title'] == widget.name)
-                  .toList();
-              if (msgs.isEmpty) {
-                return const Center(child: Text('පණිවිඩ නැත.'));
+          child: Builder(
+            builder: (context) {
+              if (app.db == null) {
+                return Center(child: Text(app.l.t('noData')));
               }
-              return ListView.builder(
-                padding: const EdgeInsets.all(12),
-                itemCount: msgs.length,
-                itemBuilder: (context, i) {
-                  final m = msgs[i];
-                  final mine = m['category'] == 'me';
-                  final when = DateTime.tryParse('${m['date']}');
-                  return Align(
-                    alignment: mine
-                        ? Alignment.centerRight
-                        : Alignment.centerLeft,
-                    child: Container(
-                      margin: const EdgeInsets.symmetric(vertical: 4),
-                      padding: const EdgeInsets.all(10),
-                      constraints: const BoxConstraints(maxWidth: 300),
-                      decoration: BoxDecoration(
-                        color: mine
-                            ? Theme.of(context).colorScheme.primaryContainer
-                            : Theme.of(context)
-                                  .colorScheme
-                                  .surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(14),
+              if (_future == null || _futureRevision != app.revision) {
+                _futureRevision = app.revision;
+                _future = app.db!.list('chat_messages', orderBy: 'id ASC');
+              }
+              return FutureBuilder<List<Map<String, Object?>>>(
+                future: _future,
+                initialData: _lastData,
+                builder: (context, snap) {
+                  if (snap.hasData) _lastData = snap.data;
+                  if (!snap.hasData && !snap.hasError) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final msgs = (snap.data ?? [])
+                      .where((m) => m['title'] == widget.name)
+                      .toList();
+                  if (msgs.isEmpty) {
+                    return Center(
+                      child: Text(
+                        app.l.tr(
+                          'පණිවිඩ නැත.',
+                          'No messages yet.',
+                          'メッセージがまだありません。',
+                        ),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('${m['note']}'),
-                          Text(
-                            '${when != null ? '${when.hour.toString().padLeft(2, '0')}:${when.minute.toString().padLeft(2, '0')}' : ''}'
-                            '${mine ? ' ✓' : ''}',
-                            style: const TextStyle(fontSize: 10),
+                    );
+                  }
+                  return ListView.builder(
+                    padding: const EdgeInsets.all(12),
+                    itemCount: msgs.length,
+                    itemBuilder: (context, i) {
+                      final m = msgs[i];
+                      final mine = m['category'] == 'me';
+                      final when = DateTime.tryParse('${m['date']}');
+                      return Align(
+                        alignment: mine
+                            ? Alignment.centerRight
+                            : Alignment.centerLeft,
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          padding: const EdgeInsets.all(10),
+                          constraints: BoxConstraints(
+                            maxWidth: MediaQuery.sizeOf(context).width * 0.78,
                           ),
-                        ],
-                      ),
-                    ),
+                          decoration: BoxDecoration(
+                            color: mine
+                                ? Theme.of(context).colorScheme.primaryContainer
+                                : Theme.of(context)
+                                      .colorScheme
+                                      .surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${m['note'] ?? ''}'),
+                              Text(
+                                '${when != null ? '${when.hour.toString().padLeft(2, '0')}:${when.minute.toString().padLeft(2, '0')}' : ''}'
+                                '${mine ? ' ✓' : ''}',
+                                style: const TextStyle(fontSize: 10),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
                   );
                 },
               );
@@ -250,8 +407,8 @@ class _ConversationState extends ConsumerState<_ConversationView> {
               Expanded(
                 child: TextField(
                   controller: _input,
-                  decoration: const InputDecoration(
-                    hintText: 'පණිවිඩය Message…',
+                  decoration: InputDecoration(
+                    hintText: app.l.tr('පණිවිඩය…', 'Message…', 'メッセージ…'),
                     border: OutlineInputBorder(),
                   ),
                   onSubmitted: (_) => _sendLocal(app),
@@ -259,7 +416,7 @@ class _ConversationState extends ConsumerState<_ConversationView> {
               ),
               IconButton(
                 icon: const Icon(Icons.send),
-                onPressed: () => _sendLocal(app),
+                onPressed: _sending ? null : () => _sendLocal(app),
               ),
             ],
           ),
@@ -288,8 +445,10 @@ class _TelegramBotState extends ConsumerState<_TelegramBotCard> {
   }
 
   String _status = '';
+  bool _busy = false;
 
   Future<void> _test(AppState app) async {
+    if (_busy) return;
     final token = _token.text.trim().isNotEmpty
         ? _token.text.trim()
         : await SecureKeys.get('telegram_bot_token') ?? '';
@@ -297,12 +456,13 @@ class _TelegramBotState extends ConsumerState<_TelegramBotCard> {
         ? _chatId.text.trim()
         : app.settings['telegram_chat_id'] ?? '';
     if (token.isEmpty || chatId.isEmpty) {
-      setState(() => _status = 'Token සහ chat ID අවශ්‍යයි.');
+      if (mounted) setState(() => _status = 'Token සහ chat ID අවශ්‍යයි.');
       return;
     }
-    await SecureKeys.set('telegram_bot_token', token);
-    await app.setSetting('telegram_chat_id', chatId);
+    setState(() => _busy = true);
     try {
+      await SecureKeys.set('telegram_bot_token', token);
+      await app.setSetting('telegram_chat_id', chatId);
       final resp = await http
           .post(
             Uri.parse('https://api.telegram.org/bot$token/sendMessage'),
@@ -312,16 +472,24 @@ class _TelegramBotState extends ConsumerState<_TelegramBotCard> {
             },
           )
           .timeout(const Duration(seconds: 15));
-      final ok =
-          resp.statusCode == 200 &&
-          (jsonDecode(resp.body) as Map)['ok'] == true;
-      setState(
-        () => _status = ok
-            ? 'සාර්ථකයි ✅ Telegram එකට පණිවිඩය ගියා.'
-            : 'අසාර්ථකයි: ${resp.statusCode}',
-      );
+      var ok = false;
+      if (resp.statusCode == 200) {
+        try {
+          final decoded = jsonDecode(resp.body);
+          ok = decoded is Map && decoded['ok'] == true;
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(
+          () => _status = ok
+              ? 'සාර්ථකයි ✅ Telegram එකට පණිවිඩය ගියා.'
+              : 'අසාර්ථකයි: ${resp.statusCode}',
+        );
+      }
     } catch (e) {
-      setState(() => _status = 'දෝෂය: $e');
+      if (mounted) setState(() => _status = 'දෝෂය: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -359,8 +527,10 @@ class _TelegramBotState extends ConsumerState<_TelegramBotCard> {
               ),
             ),
             FilledButton(
-              onPressed: () => _test(app),
-              child: const Text('සුරකා පරීක්ෂා කරන්න Test'),
+              onPressed: _busy ? null : () => _test(app),
+              child: Text(
+                app.l.tr('සුරකා පරීක්ෂා කරන්න', 'Save & test', '保存してテスト'),
+              ),
             ),
             if (_status.isNotEmpty) Text(_status),
           ],
@@ -396,15 +566,20 @@ class _BackendConfigCard extends ConsumerWidget {
               context: context,
               builder: (ctx) => AlertDialog(
                 title: const Text('Firebase project ID'),
-                content: TextField(controller: ctrl),
+                content: Padding(
+                  padding: EdgeInsets.only(
+                    bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+                  ),
+                  child: TextField(controller: ctrl),
+                ),
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.pop(ctx, false),
-                    child: const Text('අවලංගු කරන්න'),
+                    child: Text(app.l.t('cancel')),
                   ),
                   FilledButton(
                     onPressed: () => Navigator.pop(ctx, true),
-                    child: const Text('සුරකින්න'),
+                    child: Text(app.l.t('save')),
                   ),
                 ],
               ),
@@ -412,6 +587,7 @@ class _BackendConfigCard extends ConsumerWidget {
             if (ok == true) {
               await app.setSetting('firebase_project_id', ctrl.text.trim());
             }
+            ctrl.dispose();
           },
         ),
       ),

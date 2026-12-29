@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -35,10 +36,24 @@ class AiScreen extends ConsumerStatefulWidget {
 
 class _AiState extends ConsumerState<AiScreen> {
   final _input = TextEditingController();
+  final _scroll = ScrollController();
   @override
   void dispose() {
     _input.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   String _lastProvider = 'දුරකථනය තුළ On-device';
@@ -58,28 +73,39 @@ class _AiState extends ConsumerState<AiScreen> {
     return Scaffold(
       body: Column(
         children: [
-          const ListTile(
-            leading: MiraMascot(size: 48),
-            title: Text('Mira — AI සහායකයා'),
-            subtitle: Text('එක AI එකක් නැවතුණොත් ඊළඟ එක වැඩ කරයි'),
+          ListTile(
+            leading: const MiraMascot(size: 48),
+            title: Text('Mira — ${app.l.t('ai')}'),
+            subtitle: Text(
+              app.l.tr(
+                'එක AI එකක් නැවතුණොත් ඊළඟ එක වැඩ කරයි',
+                'If one AI stops, the next takes over',
+                '1つのAIが止まれば次が引き継ぎます',
+              ),
+            ),
           ),
           if (_typing)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               child: Row(
                 children: [
-                  SizedBox(
+                  const SizedBox(
                     width: 16,
                     height: 16,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   ),
-                  SizedBox(width: 8),
-                  Text('Mira හිතනවා… Mira is typing…'),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      app.l.tr('Mira හිතනවා…', 'Mira is typing…', 'ミラが考えています…'),
+                    ),
+                  ),
                 ],
               ),
             ),
           Expanded(
             child: ListView.builder(
+              controller: _scroll,
               padding: const EdgeInsets.all(12),
               itemCount: _chat.length,
               itemBuilder: (context, i) {
@@ -89,13 +115,18 @@ class _AiState extends ConsumerState<AiScreen> {
                   alignment: user
                       ? Alignment.centerRight
                       : Alignment.centerLeft,
-                  child: Card(
-                    color: user
-                        ? Theme.of(context).colorScheme.primaryContainer
-                        : null,
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Text(m.$2),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: MediaQuery.sizeOf(context).width * 0.82,
+                    ),
+                    child: Card(
+                      color: user
+                          ? Theme.of(context).colorScheme.primaryContainer
+                          : null,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(m.$2),
+                      ),
                     ),
                   ),
                 );
@@ -126,7 +157,10 @@ class _AiState extends ConsumerState<AiScreen> {
                 'ජපන් අධ්‍යාපනය',
                 'දෛනික සාරාංශය',
               ])
-                ActionChip(label: Text(s), onPressed: () => _send(app, s)),
+                ActionChip(
+                  label: Text(s),
+                  onPressed: _typing ? null : () => _send(app, s),
+                ),
             ],
           ),
           Padding(
@@ -136,9 +170,9 @@ class _AiState extends ConsumerState<AiScreen> {
                 Expanded(
                   child: TextField(
                     controller: _input,
-                    decoration: const InputDecoration(
-                      hintText: 'අසන්න / Ask…',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      hintText: app.l.tr('අසන්න…', 'Ask…', '質問…'),
+                      border: const OutlineInputBorder(),
                     ),
                     onSubmitted: (v) => _send(app, v),
                   ),
@@ -161,6 +195,7 @@ class _AiState extends ConsumerState<AiScreen> {
                     }
                     await speech.listen(
                       onResult: (r) {
+                        if (!mounted) return;
                         _input.text = r.recognizedWords;
                         if (r.finalResult) _send(app, r.recognizedWords);
                       },
@@ -169,7 +204,7 @@ class _AiState extends ConsumerState<AiScreen> {
                 ),
                 IconButton(
                   icon: const Icon(Icons.send),
-                  onPressed: () => _send(app, _input.text),
+                  onPressed: _typing ? null : () => _send(app, _input.text),
                 ),
               ],
             ),
@@ -181,21 +216,30 @@ class _AiState extends ConsumerState<AiScreen> {
 
   Future<void> _send(AppState app, String text) async {
     final q = text.trim();
-    if (q.isEmpty) return;
+    if (q.isEmpty || _typing || !mounted) return;
     _input.clear();
     setState(() {
       _chat.add(('user', q));
       _typing = true;
     });
+    _scrollToBottom();
     String answer;
     try {
-      await app.db!.insert('ai_conversations', {'role': 'user', 'message': q});
-      answer = await _answer(app, q);
+      // Overall cap: typing indicator can never hang beyond ~30s.
+      answer = await () async {
+        try {
+          await app.db?.insert('ai_conversations', {
+            'role': 'user',
+            'message': q,
+          });
+        } catch (_) {}
+        return _answer(app, q);
+      }().timeout(const Duration(seconds: 29));
     } catch (_) {
       answer = await _onDeviceFallback(app, q);
     }
     try {
-      await app.db!.insert('ai_conversations', {
+      await app.db?.insert('ai_conversations', {
         'role': 'assistant',
         'message': answer,
       });
@@ -205,11 +249,13 @@ class _AiState extends ConsumerState<AiScreen> {
         _typing = false;
         _chat.add(('assistant', answer));
       });
+      _scrollToBottom();
     }
   }
 
   Future<String> _answer(AppState app, String q) async {
-    final db = app.db!;
+    final db = app.db;
+    if (db == null) return _onDeviceFallback(app, q);
     final lower = q.toLowerCase();
     final now = DateTime.now();
 
@@ -289,9 +335,11 @@ class _AiState extends ConsumerState<AiScreen> {
         final n = DateTime.tryParse('${p['next_review'] ?? ''}');
         return n == null || !n.isAfter(now);
       }).length;
-      final word = vocabData[now.day % vocabData.length];
-      return 'ඉගෙනගත් අයිතම ${progress.length} ක්, අද පුනරීක්ෂණ $due ක්. '
-          'අද වචනය: ${word.word} (${word.reading}) = ${word.si}. උදා: ${word.example}';
+      final word = vocabData.isEmpty
+          ? null
+          : vocabData[now.day % vocabData.length];
+      return 'ඉගෙනගත් අයිතම ${progress.length} ක්, අද පුනරීක්ෂණ $due ක්.'
+          '${word == null ? '' : ' අද වචනය: ${word.word} (${word.reading}) = ${word.si}. උදා: ${word.example}'}';
     }
     // Japanese tutor lookup from bundled dataset.
     for (final v in vocabData) {
@@ -443,26 +491,38 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final app = ref.watch(appStateProvider);
-    final nameCtrl = TextEditingController(text: app.profileName);
+    String valid(String? v, List<String> allowed, String fallback) =>
+        allowed.contains(v) ? v! : fallback;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        16 + MediaQuery.viewInsetsOf(context).bottom,
+      ),
       children: [
         Text(
           app.l.t('settings'),
           style: Theme.of(context).textTheme.headlineSmall,
         ),
         const SizedBox(height: 12),
-        TextField(
-          controller: nameCtrl,
+        TextFormField(
+          // initialValue (not a controller created in build) so rebuilds
+          // do not reset the text/cursor while typing.
+          initialValue: app.profileName,
           decoration: InputDecoration(
             labelText: app.l.t('profileName'),
             border: const OutlineInputBorder(),
           ),
-          onSubmitted: (v) => app.setSetting('profile_name', v.trim()),
+          onFieldSubmitted: (v) {
+            final name = v.trim();
+            if (name.isNotEmpty) app.setSetting('profile_name', name);
+          },
         ),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
-          initialValue: app.language,
+          isExpanded: true,
+          initialValue: valid(app.language, const ['si', 'en', 'ja'], 'si'),
           decoration: InputDecoration(
             labelText: app.l.t('language'),
             border: const OutlineInputBorder(),
@@ -476,7 +536,12 @@ class SettingsScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
-          initialValue: app.settings['theme'] ?? 'system',
+          isExpanded: true,
+          initialValue: valid(app.settings['theme'], const [
+            'system',
+            'light',
+            'dark',
+          ], 'system'),
           decoration: InputDecoration(
             labelText: app.l.t('theme'),
             border: const OutlineInputBorder(),
@@ -492,7 +557,8 @@ class SettingsScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
-          initialValue: app.currency,
+          isExpanded: true,
+          initialValue: valid(app.currency, const ['JPY', 'LKR', 'USD'], 'JPY'),
           decoration: InputDecoration(
             labelText: app.l.t('currency'),
             border: const OutlineInputBorder(),
@@ -549,7 +615,12 @@ class SettingsScreen extends ConsumerWidget {
         const LanguageSwitcher(),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
-          initialValue: app.settings['mascot_style'] ?? 'realistic',
+          isExpanded: true,
+          initialValue: valid(app.settings['mascot_style'], const [
+            'realistic',
+            'cute',
+            'off',
+          ], 'realistic'),
           decoration: const InputDecoration(
             labelText: 'Mira විලාසය Mascot style',
           ),
@@ -577,7 +648,14 @@ class SettingsScreen extends ConsumerWidget {
           onChanged: (v) => app.setSetting('data_saver', '$v'),
         ),
         DropdownButtonFormField<String>(
-          initialValue: app.settings['lock_timeout_min'] ?? '5',
+          isExpanded: true,
+          initialValue: valid(app.settings['lock_timeout_min'], const [
+            '0',
+            '1',
+            '5',
+            '15',
+            'never',
+          ], '5'),
           decoration: const InputDecoration(
             labelText: 'පසුබිමේ අගුළු දමන වේලාව Lock after (min)',
           ),
@@ -661,7 +739,7 @@ class SettingsScreen extends ConsumerWidget {
               'This permanently deletes ALL local MyLife OS data. '
               'Export a backup first. / සියලු දත්ත මැකේ.',
             );
-            if (!ok) return;
+            if (!ok || app.db == null) return;
             await app.db!.deleteAllData();
             app.settings = {};
             await app.setSetting('language', 'si');
@@ -742,7 +820,12 @@ class SettingsScreen extends ConsumerWidget {
                   labelText: 'වාර්තා දිනය (1-28)',
                   border: OutlineInputBorder(),
                 ),
-                onFieldSubmitted: (v) => app.setSetting('report_day', v),
+                onFieldSubmitted: (v) {
+                  final day = int.tryParse(v.trim());
+                  if (day != null && day >= 1 && day <= 28) {
+                    app.setSetting('report_day', '$day');
+                  }
+                },
               ),
             ),
             const SizedBox(width: 8),
@@ -754,7 +837,12 @@ class SettingsScreen extends ConsumerWidget {
                   labelText: 'වැටුප් දිනය (1-28)',
                   border: OutlineInputBorder(),
                 ),
-                onFieldSubmitted: (v) => app.setSetting('salary_day', v),
+                onFieldSubmitted: (v) {
+                  final day = int.tryParse(v.trim());
+                  if (day != null && day >= 1 && day <= 28) {
+                    app.setSetting('salary_day', '$day');
+                  }
+                },
               ),
             ),
           ],
@@ -792,6 +880,7 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   Future<void> _exportBackup(BuildContext context, AppState app) async {
+    if (app.db == null) return;
     final backup = await app.db!.exportAll();
     final json = const JsonEncoder.withIndent('  ').convert(backup);
     String msg;
@@ -819,12 +908,19 @@ class SettingsScreen extends ConsumerWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(app.l.t('restore')),
-        content: TextField(
-          controller: ctrl,
-          maxLines: 8,
-          decoration: const InputDecoration(
-            hintText: 'Paste backup JSON / උපස්ථ JSON අලවන්න',
-            border: OutlineInputBorder(),
+        content: Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+          child: TextField(
+            controller: ctrl,
+            maxLines: 8,
+            decoration: InputDecoration(
+              hintText: app.l.tr(
+                'උපස්ථ JSON අලවන්න',
+                'Paste backup JSON',
+                'バックアップJSONを貼り付け',
+              ),
+              border: const OutlineInputBorder(),
+            ),
           ),
         ),
         actions: [
@@ -839,10 +935,12 @@ class SettingsScreen extends ConsumerWidget {
         ],
       ),
     );
-    if (ok != true || !context.mounted) return;
+    final raw = ctrl.text;
+    ctrl.dispose();
+    if (ok != true || !context.mounted || app.db == null) return;
     Object? decoded;
     try {
-      decoded = jsonDecode(ctrl.text);
+      decoded = jsonDecode(raw);
     } catch (e) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('Invalid JSON: $e')));
@@ -860,8 +958,8 @@ class SettingsScreen extends ConsumerWidget {
       'Restore replaces ALL current data with this backup. '
           'This cannot be undone. / වත්මන් දත්ත සියල්ල ප්‍රතිස්ථාපනය වේ.',
     );
-    if (!confirm) return;
-    await app.db!.importAll((decoded as Map).cast<String, Object?>());
+    if (!confirm || decoded is! Map) return;
+    await app.db!.importAll(decoded.cast<String, Object?>());
     app.settings = await app.db!.allSettings();
     app.bump();
     if (context.mounted) {

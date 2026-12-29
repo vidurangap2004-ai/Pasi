@@ -2,6 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
+import '../core/app_state.dart';
+import '../core/l10n.dart';
+
 class FreeService {
   const FreeService(
     this.name,
@@ -158,13 +161,25 @@ class FreeServicesScreen extends ConsumerStatefulWidget {
 
 class _FreeServicesState extends ConsumerState<FreeServicesScreen> {
   final _status = <String, String>{};
+  final _testing = <String>{};
 
   Future<void> _test(FreeService s) async {
+    final l = L10n(ref.read(appStateProvider).language);
     if (s.testUrl == null) {
-      setState(() => _status[s.name] = 'ඇප් එක තුළින් පරීක්ෂා කරන්න');
+      setState(
+        () => _status[s.name] = l.tr(
+          'ඇප් එක තුළින් පරීක්ෂා කරන්න',
+          'Test it inside the app',
+          'アプリ内でテストしてください',
+        ),
+      );
       return;
     }
-    setState(() => _status[s.name] = 'පරීක්ෂා කරමින්…');
+    if (_testing.contains(s.name)) return;
+    setState(() {
+      _testing.add(s.name);
+      _status[s.name] = l.tr('පරීක්ෂා කරමින්…', 'Testing…', 'テスト中…');
+    });
     try {
       final resp = await http
           .get(
@@ -172,20 +187,34 @@ class _FreeServicesState extends ConsumerState<FreeServicesScreen> {
             headers: {'User-Agent': 'MyLifeOS/0.1 (com.viduranga.mylifeos)'},
           )
           .timeout(const Duration(seconds: 15));
-      setState(
-        () => _status[s.name] = resp.statusCode >= 200 && resp.statusCode < 400
-            ? '✅ වැඩ කරයි (${resp.statusCode})'
-            : '⚠️ ${resp.statusCode}',
-      );
+      if (mounted) {
+        setState(
+          () =>
+              _status[s.name] = resp.statusCode >= 200 && resp.statusCode < 400
+              ? '✅ ${l.tr('වැඩ කරයි', 'Works', '動作中')} (${resp.statusCode})'
+              : '⚠️ ${resp.statusCode}',
+        );
+      }
     } catch (e) {
-      setState(() => _status[s.name] = '❌ ජාල දෝෂය');
+      if (mounted) {
+        setState(
+          () => _status[s.name] =
+              '❌ ${l.tr('ජාල දෝෂය', 'Network error', 'ネットワークエラー')}',
+        );
+      }
+    } finally {
+      _testing.remove(s.name);
+      if (mounted) setState(() {});
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l = L10n(ref.watch(appStateProvider.select((a) => a.language)));
     return Scaffold(
-      appBar: AppBar(title: const Text('නොමිලේ සේවා Free Services')),
+      appBar: AppBar(
+        title: Text(l.tr('නොමිලේ සේවා', 'Free Services', '無料サービス')),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(12),
         children: [
@@ -209,8 +238,8 @@ class _FreeServicesState extends ConsumerState<FreeServicesScreen> {
                 ),
                 trailing: IconButton(
                   icon: const Icon(Icons.network_check),
-                  tooltip: 'පරීක්ෂා කරන්න Test',
-                  onPressed: () => _test(s),
+                  tooltip: l.t('test'),
+                  onPressed: _testing.contains(s.name) ? null : () => _test(s),
                 ),
               ),
             ),

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/local_auth.dart';
 
 import 'core/app_state.dart';
+import 'core/l10n.dart';
 import 'core/notifications.dart';
 import 'features/ai_settings.dart';
 import 'features/dashboard.dart';
@@ -83,12 +84,15 @@ class MyLifeApp extends ConsumerStatefulWidget {
 
 class _AppState extends ConsumerState<MyLifeApp> {
   bool _continued = false;
+  bool _retrying = false;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
       final appState = ref.read(appStateProvider);
       await appState.init();
+      if (!mounted) return;
       NotificationService.reminderSound =
           appState.settings['reminder_sound'] != 'false';
       NotificationService.reminderVibration =
@@ -106,13 +110,12 @@ class _AppState extends ConsumerState<MyLifeApp> {
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
-    final seed = const Color(0xFF00695C);
     return MaterialApp(
       title: 'MyLife OS',
       debugShowCheckedModeBanner: false,
       themeMode: app.themeMode,
-      theme: _iosTheme(seed, Brightness.light),
-      darkTheme: _iosTheme(seed, Brightness.dark),
+      theme: _appTheme(Brightness.light),
+      darkTheme: _appTheme(Brightness.dark),
       builder: (context, child) {
         final scale = app.settings['large_font'] == 'true' ? 1.25 : 1.0;
         return MediaQuery(
@@ -126,34 +129,48 @@ class _AppState extends ConsumerState<MyLifeApp> {
           : app.error != null && !_continued
           ? Scaffold(
               body: Center(
-                child: Padding(
+                child: SingleChildScrollView(
                   padding: const EdgeInsets.all(24),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       const Icon(Icons.warning_amber, size: 56),
                       const SizedBox(height: 16),
-                      const Text(
-                        'දත්ත විවෘත කිරීමේදී ගැටලුවක් ආවා. ඔබේ දත්ත ආරක්ෂිතයි.',
+                      Text(
+                        app.l.tr(
+                          'දත්ත විවෘත කිරීමේදී ගැටලුවක් ආවා. ඔබේ දත්ත ආරක්ෂිතයි.',
+                          'There was a problem opening your data. Your data is safe.',
+                          'データを開く際に問題が発生しました。データは安全です。',
+                        ),
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 17),
+                        style: const TextStyle(fontSize: 17),
                       ),
                       const SizedBox(height: 8),
                       Text('${app.error}', textAlign: TextAlign.center),
                       const SizedBox(height: 24),
                       FilledButton(
-                        onPressed: () async {
-                          app.error = null;
-                          app.ready = false;
-                          app.bump();
-                          await app.init();
-                        },
-                        child: const Text('නැවත උත්සාහ කරන්න Retry'),
+                        onPressed: _retrying
+                            ? null
+                            : () async {
+                                setState(() => _retrying = true);
+                                app.error = null;
+                                app.ready = false;
+                                app.bump();
+                                await app.init();
+                                if (mounted) {
+                                  setState(() => _retrying = false);
+                                }
+                              },
+                        child: Text(
+                          app.l.tr('නැවත උත්සාහ කරන්න', 'Retry', '再試行'),
+                        ),
                       ),
                       const SizedBox(height: 12),
                       OutlinedButton(
                         onPressed: () => setState(() => _continued = true),
-                        child: const Text('ඉදිරියට යන්න Continue'),
+                        child: Text(
+                          app.l.tr('ඉදිරියට යන්න', 'Continue', '続ける'),
+                        ),
                       ),
                     ],
                   ),
@@ -165,16 +182,86 @@ class _AppState extends ConsumerState<MyLifeApp> {
   }
 }
 
-ThemeData _iosTheme(Color seed, Brightness brightness) {
-  final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+// Premium palette: deep forest surfaces with a lime accent. The same
+// accent anchors both themes so light mode feels like the same app.
+const _lime = Color(0xFFB6F09C);
+const _limeGreen = Color(0xFF8FE388);
+const _onLime = Color(0xFF142B0E);
+const _deepGreen = Color(0xFF2E7D1F);
+
+ThemeData _appTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
-  final groupedBg = dark ? const Color(0xFF000000) : const Color(0xFFF2F2F7);
-  final cardBg = dark ? const Color(0xFF1C1C1E) : Colors.white;
-  final radius = BorderRadius.circular(18);
+  final base = ColorScheme.fromSeed(
+    seedColor: const Color(0xFF5FAE4A),
+    brightness: brightness,
+  );
+  final scheme = dark
+      ? base.copyWith(
+          primary: _lime,
+          onPrimary: _onLime,
+          primaryContainer: const Color(0xFF274A1C),
+          onPrimaryContainer: const Color(0xFFD9F7C6),
+          secondary: _limeGreen,
+          onSecondary: _onLime,
+          secondaryContainer: const Color(0xFF1F3D26),
+          onSecondaryContainer: const Color(0xFFCDF0D2),
+          tertiary: const Color(0xFFF0C987),
+          onTertiary: const Color(0xFF3A2A0E),
+          tertiaryContainer: const Color(0xFF4A3818),
+          onTertiaryContainer: const Color(0xFFF7DFB2),
+          surface: const Color(0xFF121712),
+          onSurface: const Color(0xFFF1F5EC),
+          onSurfaceVariant: const Color(0xFFAAB6A2),
+          surfaceContainerLowest: const Color(0xFF0B0F0B),
+          surfaceContainerLow: const Color(0xFF151B15),
+          surfaceContainer: const Color(0xFF1A211A),
+          surfaceContainerHigh: const Color(0xFF222B22),
+          surfaceContainerHighest: const Color(0xFF2B352B),
+          outline: const Color(0xFF46543F),
+          outlineVariant: const Color(0xFF2A332A),
+          inverseSurface: const Color(0xFFE4F2D8),
+          onInverseSurface: const Color(0xFF182512),
+          inversePrimary: _deepGreen,
+          surfaceTint: _lime,
+          shadow: Colors.black,
+        )
+      : base.copyWith(
+          primary: _deepGreen,
+          onPrimary: Colors.white,
+          primaryContainer: const Color(0xFFD8F2C2),
+          onPrimaryContainer: const Color(0xFF1B3D0E),
+          secondary: const Color(0xFF4C9440),
+          onSecondary: Colors.white,
+          secondaryContainer: const Color(0xFFE1F3D5),
+          onSecondaryContainer: const Color(0xFF234A1A),
+          tertiary: const Color(0xFF8A5A12),
+          onTertiary: Colors.white,
+          tertiaryContainer: const Color(0xFFF7E3BC),
+          onTertiaryContainer: const Color(0xFF4A3205),
+          surface: const Color(0xFFFBFDF7),
+          onSurface: const Color(0xFF182114),
+          onSurfaceVariant: const Color(0xFF5B6854),
+          surfaceContainerLowest: Colors.white,
+          surfaceContainerLow: const Color(0xFFF3F7EC),
+          surfaceContainer: const Color(0xFFEDF3E4),
+          surfaceContainerHigh: const Color(0xFFE4EDD8),
+          surfaceContainerHighest: const Color(0xFFDCE7CC),
+          outline: const Color(0xFF7C8A72),
+          outlineVariant: const Color(0xFFD9E3CF),
+          inverseSurface: const Color(0xFF22301C),
+          onInverseSurface: const Color(0xFFF0F7E6),
+          inversePrimary: _lime,
+          surfaceTint: _deepGreen,
+          shadow: const Color(0xFF22301C),
+        );
+  final bg = dark ? const Color(0xFF0B0F0B) : const Color(0xFFF2F6EC);
+  final cardBg = dark ? const Color(0xFF171E17) : Colors.white;
+  final cardRadius = BorderRadius.circular(24);
+  final pill = RoundedRectangleBorder(borderRadius: BorderRadius.circular(999));
   return ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
-    scaffoldBackgroundColor: groupedBg,
+    scaffoldBackgroundColor: bg,
     visualDensity: VisualDensity.standard,
     pageTransitionsTheme: const PageTransitionsTheme(
       builders: {
@@ -182,95 +269,313 @@ ThemeData _iosTheme(Color seed, Brightness brightness) {
         TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
       },
     ),
+    textTheme: const TextTheme(
+      headlineLarge: TextStyle(
+        fontSize: 30,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.6,
+        height: 1.15,
+      ),
+      headlineMedium: TextStyle(
+        fontSize: 26,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.5,
+        height: 1.2,
+      ),
+      headlineSmall: TextStyle(
+        fontSize: 22,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.4,
+        height: 1.25,
+      ),
+      titleLarge: TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.3,
+        height: 1.3,
+      ),
+      titleMedium: TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.w700,
+        height: 1.35,
+      ),
+      titleSmall: TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w700,
+        height: 1.35,
+      ),
+      bodyLarge: TextStyle(fontSize: 16, height: 1.5),
+      bodyMedium: TextStyle(fontSize: 14, height: 1.45),
+      bodySmall: TextStyle(fontSize: 12.5, height: 1.4),
+      labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+      labelMedium: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+    ),
     appBarTheme: AppBarTheme(
-      backgroundColor: groupedBg,
+      backgroundColor: bg,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
+      toolbarHeight: 60,
+      iconTheme: IconThemeData(color: scheme.onSurface),
+      actionsIconTheme: IconThemeData(color: scheme.onSurface),
       titleTextStyle: TextStyle(
         color: scheme.onSurface,
-        fontSize: 22,
-        fontWeight: FontWeight.w700,
+        fontSize: 21,
+        fontWeight: FontWeight.w800,
         letterSpacing: -0.4,
       ),
     ),
     cardTheme: CardThemeData(
       color: cardBg,
       elevation: 0,
+      shadowColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       shape: RoundedRectangleBorder(
-        borderRadius: radius,
-        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+        borderRadius: cardRadius,
+        side: BorderSide(
+          color: scheme.outlineVariant.withValues(alpha: dark ? 0.55 : 0.8),
+        ),
       ),
       clipBehavior: Clip.antiAlias,
     ),
-    listTileTheme: const ListTileThemeData(
+    listTileTheme: ListTileThemeData(
       minTileHeight: 56,
-      contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(14)),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      iconColor: scheme.onSurfaceVariant,
+      selectedColor: scheme.primary,
+      selectedTileColor: scheme.primaryContainer.withValues(alpha: 0.55),
+      titleTextStyle: TextStyle(
+        color: scheme.onSurface,
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+        height: 1.35,
       ),
+      subtitleTextStyle: TextStyle(
+        color: scheme.onSurfaceVariant,
+        fontSize: 13.5,
+        height: 1.4,
+      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        minimumSize: const Size(64, 50),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        backgroundColor: scheme.primary,
+        foregroundColor: scheme.onPrimary,
+        minimumSize: const Size(64, 52),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+        elevation: 0,
+        shape: pill,
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      ),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: cardBg,
+        foregroundColor: scheme.primary,
+        minimumSize: const Size(64, 52),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+        elevation: 1,
+        shadowColor: scheme.shadow.withValues(alpha: 0.18),
+        shape: pill,
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size(64, 50),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        foregroundColor: scheme.primary,
+        minimumSize: const Size(64, 52),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+        side: BorderSide(color: scheme.outline),
+        shape: pill,
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(minimumSize: const Size(64, 48)),
+      style: TextButton.styleFrom(
+        foregroundColor: scheme.primary,
+        minimumSize: const Size(64, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        shape: pill,
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+      ),
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: cardBg,
+      selectedColor: scheme.primaryContainer,
+      checkmarkColor: scheme.onPrimaryContainer,
+      side: BorderSide(color: scheme.outlineVariant),
+      shape: const StadiumBorder(),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      labelStyle: TextStyle(
+        color: scheme.onSurface,
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+      ),
+      secondaryLabelStyle: TextStyle(
+        color: scheme.onPrimaryContainer,
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: SegmentedButton.styleFrom(
+        selectedBackgroundColor: scheme.primaryContainer,
+        selectedForegroundColor: scheme.onPrimaryContainer,
+        shape: pill,
+      ),
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? (dark ? _onLime : Colors.white)
+            : scheme.onSurfaceVariant,
+      ),
+      trackColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? (dark ? _lime : _deepGreen)
+            : scheme.surfaceContainerHighest,
+      ),
+      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(
+      color: scheme.primary,
+      linearTrackColor: scheme.surfaceContainerHigh,
+      circularTrackColor: scheme.surfaceContainerHigh,
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: cardBg,
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         borderSide: BorderSide(color: scheme.outlineVariant),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         borderSide: BorderSide(color: scheme.outlineVariant),
       ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(18),
+        borderSide: BorderSide(color: scheme.primary, width: 1.6),
+      ),
+      labelStyle: TextStyle(color: scheme.onSurfaceVariant),
+      floatingLabelStyle: TextStyle(
+        color: scheme.primary,
+        fontWeight: FontWeight.w700,
+      ),
+      hintStyle: TextStyle(color: scheme.onSurfaceVariant),
+      prefixIconColor: scheme.onSurfaceVariant,
+      suffixIconColor: scheme.onSurfaceVariant,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      height: 72,
-      backgroundColor: cardBg,
+      height: 68,
+      backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
-      indicatorShape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+      indicatorColor: _lime,
+      indicatorShape: const StadiumBorder(),
+      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+      iconTheme: WidgetStateProperty.resolveWith(
+        (states) => IconThemeData(
+          size: 24,
+          color: states.contains(WidgetState.selected)
+              ? _onLime
+              : scheme.onSurfaceVariant,
+        ),
       ),
       labelTextStyle: WidgetStateProperty.resolveWith(
         (states) => TextStyle(
-          fontSize: 12,
+          fontSize: 11,
+          height: 1.2,
           fontWeight: states.contains(WidgetState.selected)
-              ? FontWeight.w700
-              : FontWeight.w500,
+              ? FontWeight.w800
+              : FontWeight.w600,
+          color: states.contains(WidgetState.selected)
+              ? (dark ? _lime : _deepGreen)
+              : scheme.onSurfaceVariant,
         ),
       ),
     ),
     floatingActionButtonTheme: FloatingActionButtonThemeData(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      backgroundColor: _lime,
+      foregroundColor: _onLime,
+      elevation: 4,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+    ),
+    drawerTheme: DrawerThemeData(
+      backgroundColor: cardBg,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.horizontal(right: Radius.circular(28)),
+      ),
     ),
     dialogTheme: DialogThemeData(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      backgroundColor: cardBg,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      titleTextStyle: TextStyle(
+        color: scheme.onSurface,
+        fontSize: 20,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.3,
+      ),
+      contentTextStyle: TextStyle(
+        color: scheme.onSurfaceVariant,
+        fontSize: 15,
+        height: 1.45,
+      ),
     ),
-    bottomSheetTheme: const BottomSheetThemeData(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: cardBg,
+      surfaceTintColor: Colors.transparent,
+      modalBackgroundColor: cardBg,
+      dragHandleColor: scheme.outline,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       showDragHandle: true,
     ),
-    dividerTheme: DividerThemeData(color: scheme.outlineVariant, space: 1),
+    snackBarTheme: SnackBarThemeData(
+      backgroundColor: scheme.inverseSurface,
+      contentTextStyle: TextStyle(
+        color: scheme.onInverseSurface,
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+      ),
+      actionTextColor: dark ? _deepGreen : _lime,
+      behavior: SnackBarBehavior.floating,
+      elevation: 4,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: cardBg,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+    ),
+    dividerTheme: DividerThemeData(
+      color: scheme.outlineVariant.withValues(alpha: 0.7),
+      thickness: 1,
+      space: 1,
+    ),
+  );
+}
+
+/// Lime-tinted rounded-square icon badge used by quick-add and More.
+Widget _iconBadge(BuildContext context, IconData icon, {double size = 44}) {
+  final scheme = Theme.of(context).colorScheme;
+  return Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: scheme.primaryContainer,
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Icon(icon, size: 22, color: scheme.onPrimaryContainer),
   );
 }
 
@@ -308,7 +613,8 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       final timeout = app.settings['lock_timeout_min'] ?? '5';
       if (timeout != 'never') {
         final minutes = int.tryParse(timeout) ?? 5;
-        if (DateTime.now().difference(_backgroundAt!).inMinutes >= minutes) {
+        if (DateTime.now().difference(_backgroundAt!).inMinutes >= minutes &&
+            mounted) {
           setState(() => _unlocked = null);
         }
       }
@@ -316,27 +622,41 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
     }
   }
 
+  bool _lockChecking = false;
   Future<void> _checkLock(AppState app) async {
+    if (_lockChecking) return;
     if (app.settings['app_lock'] != 'true') {
       if (_unlocked != true && mounted) setState(() => _unlocked = true);
       return;
     }
     if (_unlocked != null) return;
+    _lockChecking = true;
     try {
       final auth = LocalAuthentication();
       final ok = await auth.authenticate(
-        localizedReason: 'MyLife OS අගුළු ඇරීමට තහවුරු කරන්න Unlock MyLife OS',
+        localizedReason: app.l.tr(
+          'MyLife OS අගුළු ඇරීමට තහවුරු කරන්න',
+          'Unlock MyLife OS',
+          'MyLife OSのロックを解除',
+        ),
       );
       if (mounted) setState(() => _unlocked = ok);
     } catch (_) {
       if (mounted) setState(() => _unlocked = false);
+    } finally {
+      _lockChecking = false;
     }
   }
 
   // Bottom navigation primary destinations; the rest live under "More".
   static const _primary = [0, 1, 2, 3];
 
-  void _go(int i) => setState(() => _index = i);
+  void _go(int i) {
+    // -1 is the More grid; anything else out of range would crash on
+    // modules[_index], so clamp unknown destinations to the dashboard.
+    final target = (i == -1 || (i >= 0 && i < modules.length)) ? i : 0;
+    if (mounted && target != _index) setState(() => _index = target);
+  }
 
   bool _onboardingShown = false;
   Future<void> _showOnboarding(AppState app) async {
@@ -350,72 +670,93 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          title: const Text('MyLife OS වෙත සාදරයෙන් පිළිගනිමු'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'එක ඇප් එකක්. එක ජීවිතයක්. සම්පූර්ණ පාලනය.\n'
-                  'අවසර ඉල්ලන්නේ අවශ්‍ය විට පමණි; දත්ත දුරකථනයේ තැබේ.',
-                ),
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'ඔබේ නම Name'),
-                ),
-                DropdownButtonFormField<String>(
-                  initialValue: language,
-                  decoration: const InputDecoration(
-                    labelText: 'භාෂාව Language',
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'si', child: Text('සිංහල')),
-                    DropdownMenuItem(value: 'en', child: Text('English')),
-                    DropdownMenuItem(value: 'ja', child: Text('日本語')),
-                  ],
-                  onChanged: (v) => setS(() => language = v ?? 'si'),
-                ),
-                DropdownButtonFormField<String>(
-                  initialValue: currency,
-                  decoration: const InputDecoration(
-                    labelText: 'මුදල් Currency',
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'JPY', child: Text('JPY ¥')),
-                    DropdownMenuItem(value: 'LKR', child: Text('LKR Rs')),
-                    DropdownMenuItem(value: 'USD', child: Text('USD \$')),
-                  ],
-                  onChanged: (v) => setS(() => currency = v ?? 'JPY'),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('උදාහරණ දත්ත Sample data'),
-                  value: sample,
-                  onChanged: (v) => setS(() => sample = v),
-                ),
-              ],
+        builder: (ctx, setS) {
+          final l = L10n(language);
+          return AlertDialog(
+            insetPadding: EdgeInsets.fromLTRB(
+              16,
+              24,
+              16,
+              24 + MediaQuery.of(ctx).viewInsets.bottom,
             ),
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('ආරම්භ කරන්න Start'),
+            title: Text(
+              l.tr(
+                'MyLife OS වෙත සාදරයෙන් පිළිගනිමු',
+                'Welcome to MyLife OS',
+                'MyLife OSへようこそ',
+              ),
             ),
-          ],
-        ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${l.t('slogan')}\n'
+                    '${l.tr('අවසර ඉල්ලන්නේ අවශ්‍ය විට පමණි; දත්ත දුරකථනයේ තැබේ.', 'Permissions are asked only when needed; data stays on your phone.', '権限は必要なときだけ求めます。データは端末内に保存されます。')}',
+                  ),
+                  TextField(
+                    controller: nameCtrl,
+                    textInputAction: TextInputAction.done,
+                    decoration: InputDecoration(labelText: l.t('profileName')),
+                  ),
+                  DropdownButtonFormField<String>(
+                    initialValue: language,
+                    isExpanded: true,
+                    decoration: InputDecoration(labelText: l.t('language')),
+                    items: const [
+                      DropdownMenuItem(value: 'si', child: Text('සිංහල')),
+                      DropdownMenuItem(value: 'en', child: Text('English')),
+                      DropdownMenuItem(value: 'ja', child: Text('日本語')),
+                    ],
+                    onChanged: (v) => setS(() => language = v ?? 'si'),
+                  ),
+                  DropdownButtonFormField<String>(
+                    initialValue: currency,
+                    isExpanded: true,
+                    decoration: InputDecoration(labelText: l.t('currency')),
+                    items: const [
+                      DropdownMenuItem(value: 'JPY', child: Text('JPY ¥')),
+                      DropdownMenuItem(value: 'LKR', child: Text('LKR Rs')),
+                      DropdownMenuItem(value: 'USD', child: Text('USD \$')),
+                    ],
+                    onChanged: (v) => setS(() => currency = v ?? 'JPY'),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(l.tr('උදාහරණ දත්ත', 'Sample data', 'サンプルデータ')),
+                    value: sample,
+                    onChanged: (v) => setS(() => sample = v),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l.tr('ආරම්භ කරන්න', 'Start', '開始')),
+              ),
+            ],
+          );
+        },
       ),
     );
-    if (done != true) return;
-    await app.setSetting('profile_name', nameCtrl.text.trim());
+    final name = nameCtrl.text.trim();
+    nameCtrl.dispose();
+    if (done != true) {
+      _onboardingShown = false;
+      return;
+    }
+    // Keep the existing/default name instead of saving an empty one.
+    await app.setSetting('profile_name', name.isEmpty ? app.profileName : name);
     await app.setSetting('language', language);
     await app.setSetting('currency', currency);
     await app.setSetting('onboarding_done', 'true');
-    if (sample) {
+    final db = app.db;
+    if (sample && db != null) {
       final today = DateTime.now();
       final d =
           '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
-      await app.db!.insert('tasks', {
+      await db.insert('tasks', {
         'kind': 'task',
         'title': 'ජපන් වචන 10ක් පුනරීක්ෂණය',
         'category': 'Study',
@@ -425,7 +766,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
         'recurrence': 'daily',
         'reminder_offsets': '[]',
       });
-      await app.db!.insert('transactions', {
+      await db.insert('transactions', {
         'type': 'expense',
         'category': 'Food',
         'title': 'උදාහරණ: දිවා ආහාරය',
@@ -433,7 +774,7 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
         'date': d,
         'account': 'Cash',
       });
-      await app.db!.insert('budgets', {
+      await db.insert('budgets', {
         'title': 'Food budget',
         'category': 'Food',
         'amount': 40000,
@@ -452,31 +793,43 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
   Future<void> _quickAdd(BuildContext context, AppState app) async {
     final choice = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.task),
-              title: Text(app.l.t('task')),
-              onTap: () => Navigator.pop(ctx, 'task'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.payments),
-              title: Text(app.l.t('expense')),
-              onTap: () => Navigator.pop(ctx, 'expense'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.work),
-              title: Text(app.l.tr('වැඩ මුරය', 'Work shift', '仕事のシフト')),
-              onTap: () => Navigator.pop(ctx, 'shift'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.school),
-              title: Text(app.l.t('study')),
-              onTap: () => Navigator.pop(ctx, 'study'),
-            ),
-          ],
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                child: Text(
+                  app.l.t('quickAdd'),
+                  style: Theme.of(ctx).textTheme.titleLarge,
+                ),
+              ),
+              ListTile(
+                leading: _iconBadge(ctx, Icons.task),
+                title: Text(app.l.t('task')),
+                onTap: () => Navigator.pop(ctx, 'task'),
+              ),
+              ListTile(
+                leading: _iconBadge(ctx, Icons.payments),
+                title: Text(app.l.t('expense')),
+                onTap: () => Navigator.pop(ctx, 'expense'),
+              ),
+              ListTile(
+                leading: _iconBadge(ctx, Icons.work),
+                title: Text(app.l.tr('වැඩ මුරය', 'Work shift', '仕事のシフト')),
+                onTap: () => Navigator.pop(ctx, 'shift'),
+              ),
+              ListTile(
+                leading: _iconBadge(ctx, Icons.school),
+                title: Text(app.l.t('study')),
+                onTap: () => Navigator.pop(ctx, 'study'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -489,72 +842,137 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
       _go(3);
       return;
     }
+    final db = app.db;
+    if (db == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            app.l.tr(
+              'දත්ත ගබඩාව විවෘත වී නැත; සුරැකිය නොහැක.',
+              'Database is not open; cannot save.',
+              'データベースが開いていないため保存できません。',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     final titleCtrl = TextEditingController();
     final amountCtrl = TextEditingController();
+    String? error;
     final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          choice == 'task'
-              ? app.l.tr('නව කාර්යය', 'New task', '新しいタスク')
-              : app.l.tr('නව වියදම', 'New expense', '新しい支出'),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleCtrl,
-              autofocus: true,
-              decoration: InputDecoration(labelText: app.l.t('title')),
-            ),
-            if (choice == 'expense')
-              TextField(
-                controller: amountCtrl,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: 'ප්‍රමාණය (${app.currency})',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          insetPadding: EdgeInsets.fromLTRB(
+            16,
+            24,
+            16,
+            24 + MediaQuery.of(ctx).viewInsets.bottom,
+          ),
+          title: Text(
+            choice == 'task'
+                ? app.l.tr('නව කාර්යය', 'New task', '新しいタスク')
+                : app.l.tr('නව වියදම', 'New expense', '新しい支出'),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleCtrl,
+                  autofocus: true,
+                  textInputAction: choice == 'expense'
+                      ? TextInputAction.next
+                      : TextInputAction.done,
+                  decoration: InputDecoration(labelText: app.l.t('title')),
                 ),
-              ),
+                if (choice == 'expense')
+                  TextField(
+                    controller: amountCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    textInputAction: TextInputAction.done,
+                    decoration: InputDecoration(
+                      labelText: '${app.l.t('amount')} (${app.currency})',
+                    ),
+                  ),
+                if (error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    error!,
+                    style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(app.l.t('cancel')),
+            ),
+            FilledButton(
+              onPressed: () {
+                final amount = double.tryParse(amountCtrl.text.trim());
+                if (titleCtrl.text.trim().isEmpty) {
+                  setS(
+                    () => error = app.l.tr(
+                      'මාතෘකාව ඇතුළත් කරන්න.',
+                      'Please enter a title.',
+                      'タイトルを入力してください。',
+                    ),
+                  );
+                } else if (choice == 'expense' &&
+                    (amount == null || amount <= 0)) {
+                  setS(
+                    () => error = app.l.tr(
+                      '0 ට වැඩි නිවැරදි මුදලක් ඇතුළත් කරන්න.',
+                      'Enter a valid amount greater than 0.',
+                      '0より大きい正しい金額を入力してください。',
+                    ),
+                  );
+                } else {
+                  Navigator.pop(ctx, true);
+                }
+              },
+              child: Text(app.l.t('save')),
+            ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(app.l.t('cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(app.l.t('save')),
-          ),
-        ],
       ),
     );
-    if (saved != true || titleCtrl.text.trim().isEmpty) return;
+    final title = titleCtrl.text.trim();
+    final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
+    titleCtrl.dispose();
+    amountCtrl.dispose();
+    if (saved != true || title.isEmpty) return;
     final now = DateTime.now();
+    final date =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
     if (choice == 'task') {
-      await app.db!.insert('tasks', {
+      await db.insert('tasks', {
         'kind': 'task',
-        'title': titleCtrl.text.trim(),
+        'title': title,
         'category': 'General',
         'priority': 'medium',
         'status': 'pending',
-        'due_at':
-            '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}',
+        'due_at': date,
         'recurrence': 'none',
         'reminder_offsets': '[]',
       });
-      _go(1);
+      if (mounted) _go(1);
     } else {
-      await app.db!.insert('transactions', {
+      await db.insert('transactions', {
         'type': 'expense',
         'category': 'Other',
-        'title': titleCtrl.text.trim(),
-        'amount': double.tryParse(amountCtrl.text.trim()) ?? 0,
-        'date':
-            '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}',
+        'title': title,
+        'amount': amount,
+        'date': date,
         'account': 'Cash',
       });
-      _go(2);
+      if (mounted) _go(2);
     }
     app.bump();
   }
@@ -562,31 +980,61 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
-    if (_unlocked == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _checkLock(app));
+    if (_unlocked == null && !_lockChecking) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _checkLock(app);
+      });
     }
     if (app.settings['app_lock'] == 'true' && _unlocked != true) {
       return Scaffold(
         body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.lock, size: 64),
-              const Text('MyLife OS අගුළු දමා ඇත Locked'),
-              FilledButton(
-                onPressed: () {
-                  setState(() => _unlocked = null);
-                  _checkLock(app);
-                },
-                child: const Text('අගුළු අරින්න Unlock'),
-              ),
-            ],
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 96,
+                  height: 96,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF16301A), Color(0xFF3E7A2E)],
+                    ),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.lock, size: 44, color: _lime),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  app.l.tr(
+                    'MyLife OS අගුළු දමා ඇත',
+                    'MyLife OS is locked',
+                    'MyLife OSはロックされています',
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _lockChecking
+                      ? null
+                      : () {
+                          setState(() => _unlocked = null);
+                          _checkLock(app);
+                        },
+                  child: Text(app.l.tr('අගුළු අරින්න', 'Unlock', 'ロック解除')),
+                ),
+              ],
+            ),
           ),
         ),
       );
     }
-    if (app.settings['onboarding_done'] != 'true') {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _showOnboarding(app));
+    if (app.settings['onboarding_done'] != 'true' && !_onboardingShown) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showOnboarding(app);
+      });
     }
     final bottomIndex = _primary.contains(_index)
         ? _primary.indexOf(_index)
@@ -604,29 +1052,78 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
             ),
           ),
         ],
-        title: Text(app.l.t(_index == -1 ? 'more' : modules[_index].key)),
+        title: Text(
+          app.l.t(_index == -1 ? 'more' : modules[_index].key),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
       ),
       drawer: Drawer(
         child: ListView(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
           children: [
-            DrawerHeader(
+            // Gradient header echoes the dashboard hero in both themes.
+            Container(
+              margin: const EdgeInsets.only(top: 12, bottom: 12),
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF16301A), Color(0xFF3E7A2E)],
+                ),
+                borderRadius: BorderRadius.circular(24),
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  const MiraMascot(size: 64),
+                  const MiraMascot(size: 56),
+                  const SizedBox(height: 10),
                   const Text(
                     'MyLife OS',
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
+                    ),
                   ),
-                  Text(app.l.t('slogan')),
-                  Text(app.profileName),
+                  Text(
+                    app.l.t('slogan'),
+                    style: const TextStyle(color: Color(0xFFD9F7C6)),
+                  ),
+                  Text(
+                    app.profileName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ],
               ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.dynamic_feed),
+              title: Text(app.l.t('feed')),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => FeedScreen(goTo: _go)),
+                );
+              },
             ),
             for (var i = 0; i < modules.length; i++)
               ListTile(
                 leading: Icon(modules[i].icon),
-                title: Text(app.l.t(modules[i].key)),
+                title: Text(
+                  app.l.t(modules[i].key),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 selected: _index == i,
                 onTap: () {
                   _go(i);
@@ -642,26 +1139,59 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
         onPressed: () => _quickAdd(context, app),
         child: const Icon(Icons.add),
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: bottomIndex,
-        onDestinationSelected: (i) {
-          if (i < _primary.length) {
-            _go(_primary[i]);
-          } else {
-            setState(() => _index = -1);
-          }
-        },
-        destinations: [
-          for (final i in _primary)
-            NavigationDestination(
-              icon: Icon(modules[i].icon),
-              label: app.l.t(modules[i].key),
+      // Floating pill navigation: rounded container lifted off the
+      // screen edges, lime indicator behind the selected destination.
+      // Scaffold still reserves its space, so module content (and the
+      // quick-add FAB above it) can never hide underneath.
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(32),
+              border: Border.all(
+                color: Theme.of(context).colorScheme.outlineVariant
+                    .withValues(alpha: 0.7),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Theme.of(context).colorScheme.shadow
+                      .withValues(alpha: 0.22),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
             ),
-          NavigationDestination(
-            icon: const Icon(Icons.grid_view),
-            label: app.l.t('more'),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(32),
+              child: NavigationBar(
+                selectedIndex: bottomIndex,
+                onDestinationSelected: (i) {
+                  if (i < _primary.length) {
+                    _go(_primary[i]);
+                  } else {
+                    setState(() => _index = -1);
+                  }
+                },
+                destinations: [
+                  for (final i in _primary)
+                    NavigationDestination(
+                      icon: Icon(modules[i].icon),
+                      selectedIcon: Icon(modules[i].icon),
+                      label: app.l.t(modules[i].key),
+                    ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.grid_view),
+                    selectedIcon: const Icon(Icons.grid_view),
+                    label: app.l.t('more'),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -682,6 +1212,7 @@ class _MoreGrid extends ConsumerWidget {
       ...modules.asMap().entries.where((e) => !pinned.contains(e.value.key)),
     ];
     final scheme = Theme.of(context).colorScheme;
+
     Widget row({
       required IconData icon,
       required String title,
@@ -690,23 +1221,27 @@ class _MoreGrid extends ConsumerWidget {
       bool pinnedRow = false,
     }) {
       return Card(
+        margin: const EdgeInsets.only(bottom: 12),
         child: ListTile(
-          minTileHeight: 64,
-          leading: CircleAvatar(
-            radius: 22,
-            backgroundColor: scheme.primaryContainer,
-            child: Icon(icon, color: scheme.onPrimaryContainer),
+          minTileHeight: 72,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 6,
           ),
+          leading: _iconBadge(context, icon, size: 48),
           title: Text(
             title,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
           ),
           subtitle: Text(app.l.t('tapToOpen')),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (pinnedRow) const Icon(Icons.push_pin, size: 18),
-              const Icon(Icons.chevron_right),
+              if (pinnedRow)
+                Icon(Icons.push_pin, size: 18, color: scheme.primary),
+              Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
             ],
           ),
           onTap: onTap,
@@ -715,42 +1250,66 @@ class _MoreGrid extends ConsumerWidget {
       );
     }
 
-    return ListView(
-      padding: const EdgeInsets.only(top: 8, bottom: 96),
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
-          child: Text(
-            app.l.t('allModules'),
-            style: Theme.of(context).textTheme.headlineMedium
-                ?.copyWith(fontWeight: FontWeight.w800),
-          ),
-        ),
-        row(
-          icon: Icons.dynamic_feed,
-          title: app.l.t('feed'),
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => FeedScreen(goTo: goTo)),
-          ),
-        ),
-        for (final entry in order)
-          row(
-            icon: entry.value.icon,
-            title: app.l.t(entry.value.key),
-            pinnedRow: pinned.contains(entry.value.key),
-            onTap: () => goTo(entry.key),
-            onLongPress: () async {
-              final next = {...pinned};
-              if (pinned.contains(entry.value.key)) {
-                next.remove(entry.value.key);
-              } else {
-                next.add(entry.value.key);
-              }
-              await app.setSetting('pinned_modules', next.join(','));
-            },
-          ),
-      ],
+    // Lazy builder: header + feed + modules; only visible rows build.
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
+      itemCount: order.length + 2,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 16),
+            child: Text(
+              app.l.t('allModules'),
+              style: Theme.of(context).textTheme.headlineMedium,
+            ),
+          );
+        }
+        if (index == 1) {
+          return row(
+            icon: Icons.dynamic_feed,
+            title: app.l.t('feed'),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => FeedScreen(goTo: goTo)),
+            ),
+          );
+        }
+        final entry = order[index - 2];
+        return row(
+          icon: entry.value.icon,
+          title: app.l.t(entry.value.key),
+          pinnedRow: pinned.contains(entry.value.key),
+          onTap: () => goTo(entry.key),
+          onLongPress: () async {
+            final next = {...pinned};
+            if (pinned.contains(entry.value.key)) {
+              next.remove(entry.value.key);
+            } else {
+              next.add(entry.value.key);
+            }
+            await app.setSetting('pinned_modules', next.join(','));
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    next.contains(entry.value.key)
+                        ? app.l.tr(
+                            'උඩට අමුණන ලදී',
+                            'Pinned to top',
+                            '上部に固定しました',
+                          )
+                        : app.l.tr(
+                            'අමුණීම ඉවත් කරන ලදී',
+                            'Unpinned',
+                            '固定を解除しました',
+                          ),
+                  ),
+                ),
+              );
+            }
+          },
+        );
+      },
     );
   }
 }

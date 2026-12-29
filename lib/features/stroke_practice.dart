@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_state.dart';
+import '../core/l10n.dart';
 import '../core/integrations.dart' show IntegrationException;
 import '../core/logic.dart' show fmtDate;
 import '../core/stroke_data.dart';
@@ -43,10 +44,15 @@ class _State extends ConsumerState<StrokePractice> {
   @override
   void dispose() {
     _timer?.cancel();
+    _search.dispose();
     super.dispose();
   }
 
+  int _loadGeneration = 0;
+
   Future<void> _load(String char) async {
+    final generation = ++_loadGeneration;
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -59,7 +65,7 @@ class _State extends ConsumerState<StrokePractice> {
     _timer?.cancel();
     try {
       final data = await StrokeData.load(char);
-      if (mounted) {
+      if (mounted && generation == _loadGeneration) {
         setState(() {
           _char = char;
           _data = data;
@@ -67,9 +73,17 @@ class _State extends ConsumerState<StrokePractice> {
         });
       }
     } on IntegrationException catch (e) {
-      if (mounted) {
+      if (mounted && generation == _loadGeneration) {
         setState(() {
           _error = e.message;
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      // Any other load failure must clear the spinner, not hang forever.
+      if (mounted && generation == _loadGeneration) {
+        setState(() {
+          _error = '$e';
           _loading = false;
         });
       }
@@ -102,53 +116,77 @@ class _State extends ConsumerState<StrokePractice> {
   Future<void> _check() async {
     final data = _data;
     if (data == null) return;
+    final l = L10n(ref.read(appStateProvider).language);
+    if (_drawn.isEmpty) {
+      // Do not record a failed attempt for an accidental tap.
+      setState(
+        () => _feedback = l.tr(
+          'මුලින් අකුර අඳින්න.',
+          'Draw the character first.',
+          'まず文字を書いてください。',
+        ),
+      );
+      return;
+    }
     final result = scoreStrokes(data.polylines, _drawn);
     setState(() {
       _feedback =
           'ලකුණු Score: ${result.score}/100\n${result.feedback.join('\n')}';
     });
-    // Save practice progress.
+    // Save practice progress (skipped if the DB failed to open).
     final app = ref.read(appStateProvider);
+    final db = app.db;
+    if (db == null) return;
     final key = 'writing:$_char';
-    final rows = await app.db!.list(
-      'study_progress',
-      where: 'item_key = ?',
-      args: [key],
-    );
-    final now = DateTime.now();
-    final passed = result.score >= 60;
-    if (rows.isEmpty) {
-      await app.db!.insert('study_progress', {
-        'item_key': key,
-        'item_type': 'writing',
-        'level': '',
-        'interval_days': passed ? 1 : 0,
-        'ease': 2.5,
-        'repetitions': 1,
-        'correct': passed ? 1 : 0,
-        'wrong': passed ? 0 : 1,
-        'next_review': fmtDate(now.add(Duration(days: passed ? 1 : 0))),
-      });
-    } else {
-      final r = rows.first;
-      await app.db!.update('study_progress', r['id'] as int, {
-        'repetitions': ((r['repetitions'] as num?)?.toInt() ?? 0) + 1,
-        'correct': ((r['correct'] as num?)?.toInt() ?? 0) + (passed ? 1 : 0),
-        'wrong': ((r['wrong'] as num?)?.toInt() ?? 0) + (passed ? 0 : 1),
-        'next_review': fmtDate(now.add(Duration(days: passed ? 1 : 0))),
-      });
+    final List<Map<String, Object?>> rows;
+    try {
+      rows = await db.list(
+        'study_progress',
+        where: 'item_key = ?',
+        args: [key],
+      );
+      final now = DateTime.now();
+      final passed = result.score >= 60;
+      if (rows.isEmpty) {
+        await db.insert('study_progress', {
+          'item_key': key,
+          'item_type': 'writing',
+          'level': '',
+          'interval_days': passed ? 1 : 0,
+          'ease': 2.5,
+          'repetitions': 1,
+          'correct': passed ? 1 : 0,
+          'wrong': passed ? 0 : 1,
+          'next_review': fmtDate(now.add(Duration(days: passed ? 1 : 0))),
+        });
+      } else {
+        final r = rows.first;
+        await db.update('study_progress', (r['id'] as num).toInt(), {
+          'repetitions': ((r['repetitions'] as num?)?.toInt() ?? 0) + 1,
+          'correct': ((r['correct'] as num?)?.toInt() ?? 0) + (passed ? 1 : 0),
+          'wrong': ((r['wrong'] as num?)?.toInt() ?? 0) + (passed ? 0 : 1),
+          'next_review': fmtDate(now.add(Duration(days: passed ? 1 : 0))),
+        });
+      }
+      app.bump();
+    } catch (_) {
+      // Progress saving is best-effort; the score feedback already showed.
     }
-    app.bump();
   }
 
   @override
   Widget build(BuildContext context) {
+    final l = L10n(ref.watch(appStateProvider.select((a) => a.language)));
     final data = _data;
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
         Text(
-          'අකුරු ලිවීම Writing practice (stroke order)',
+          l.tr(
+            'අකුරු ලිවීම (ඉරි පිළිවෙළ)',
+            'Writing practice (stroke order)',
+            '書き取り練習（筆順）',
+          ),
           style: Theme.of(context).textTheme.titleMedium,
         ),
         const Text(
@@ -201,7 +239,7 @@ class _State extends ConsumerState<StrokePractice> {
                 final t = _search.text.trim();
                 if (t.isNotEmpty) _load(String.fromCharCode(t.runes.first));
               },
-              child: const Text('ගන්න'),
+              child: Text(l.tr('ගන්න', 'Load', '取得')),
             ),
           ],
         ),
@@ -264,35 +302,43 @@ class _State extends ConsumerState<StrokePractice> {
             children: [
               FilledButton.icon(
                 icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
-                label: Text(_playing ? 'නවත්වන්න' : 'ඉරි පිළිවෙළ බලන්න'),
-                onPressed: _togglePlay,
+                label: Text(
+                  _playing
+                      ? l.t('pause')
+                      : l.tr('ඉරි පිළිවෙළ බලන්න', 'Watch strokes', '筆順を見る'),
+                ),
+                onPressed: data.strokeCount == 0 ? null : _togglePlay,
               ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.skip_previous),
-                label: const Text('පෙර ඉර'),
+                label: Text(l.tr('පෙර ඉර', 'Prev stroke', '前の画')),
                 onPressed: () => setState(() {
+                  _timer?.cancel();
+                  _playing = false;
                   _step = (_step - 1).clamp(0, data.strokeCount);
                   _animProgress = _step.toDouble();
                 }),
               ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.skip_next),
-                label: const Text('ඊළඟ ඉර'),
+                label: Text(l.tr('ඊළඟ ඉර', 'Next stroke', '次の画')),
                 onPressed: () => setState(() {
+                  _timer?.cancel();
+                  _playing = false;
                   _step = (_step + 1).clamp(0, data.strokeCount);
                   _animProgress = _step.toDouble();
                 }),
               ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.undo),
-                label: const Text('අහෝසි කරන්න'),
+                label: Text(l.tr('අහෝසි කරන්න', 'Undo', '取り消し')),
                 onPressed: _drawn.isEmpty
                     ? null
                     : () => setState(() => _drawn.removeLast()),
               ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.clear),
-                label: const Text('මකන්න'),
+                label: Text(l.t('delete')),
                 onPressed: () => setState(() {
                   _drawn.clear();
                   _feedback = null;
@@ -300,14 +346,14 @@ class _State extends ConsumerState<StrokePractice> {
               ),
               FilledButton.tonalIcon(
                 icon: const Icon(Icons.check_circle),
-                label: const Text('පරීක්ෂා කරන්න Check'),
+                label: Text(l.tr('පරීක්ෂා කරන්න', 'Check', 'チェック')),
                 onPressed: _check,
               ),
             ],
           ),
           Row(
             children: [
-              const Text('වේගය Speed'),
+              Text(l.tr('වේගය', 'Speed', '速度')),
               Expanded(
                 child: Slider(
                   value: _speed,

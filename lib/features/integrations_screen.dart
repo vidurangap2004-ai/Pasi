@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/ai_chain.dart' show orderByPriority;
 import '../core/app_state.dart';
+import '../core/l10n.dart';
 import '../core/integrations.dart';
 import '../core/logic.dart';
 
@@ -19,6 +22,7 @@ class IntegrationsScreen extends ConsumerStatefulWidget {
 class _State extends ConsumerState<IntegrationsScreen> {
   final Map<String, bool> _busy = {};
   final Map<String, bool> _hasKey = {};
+  final Map<String, Timer> _modelSaveTimers = {};
   late final TextEditingController _city;
 
   @override
@@ -29,6 +33,15 @@ class _State extends ConsumerState<IntegrationsScreen> {
       text: app.settings['weather_city'] ?? 'Tokyo',
     );
     _refreshKeys();
+  }
+
+  @override
+  void dispose() {
+    for (final t in _modelSaveTimers.values) {
+      t.cancel();
+    }
+    _city.dispose();
+    super.dispose();
   }
 
   List<AiProvider> _orderedProviders(AppState app) => orderByPriority(
@@ -48,34 +61,71 @@ class _State extends ConsumerState<IntegrationsScreen> {
   }
 
   Future<void> _refreshKeys() async {
-    for (final p in AiProvider.values) {
-      _hasKey[p.keyStorageKey] = await SecureKeys.has(p.keyStorageKey);
+    try {
+      for (final p in AiProvider.values) {
+        _hasKey[p.keyStorageKey] = await SecureKeys.has(p.keyStorageKey);
+      }
+      _hasKey['transport_api_key'] = await SecureKeys.has('transport_api_key');
+      _hasKey['odpt_challenge_key'] = await SecureKeys.has(
+        'odpt_challenge_key',
+      );
+    } catch (_) {
+      // Secure storage unavailable: treat keys as absent, never crash.
     }
-    _hasKey['transport_api_key'] = await SecureKeys.has('transport_api_key');
-    _hasKey['odpt_challenge_key'] = await SecureKeys.has('odpt_challenge_key');
     if (mounted) setState(() {});
   }
 
-  Future<void> _run(String id, Future<String> Function() fn) async {
+  /// [id] keys the busy spinner; [statusId] (defaults to [id]) keys the
+  /// persisted status chip, so per-provider tests can disable only their
+  /// own button while sharing one status.
+  Future<void> _run(
+    String id,
+    Future<String> Function() fn, {
+    String? statusId,
+  }) async {
+    if (_busy[id] == true) return;
     final app = ref.read(appStateProvider);
-    setState(() => _busy[id] = true);
+    final status = statusId ?? id;
+    if (mounted) setState(() => _busy[id] = true);
     try {
       final msg = await fn();
-      await app.setSetting('integ_status_$id', 'connected');
+      await app.setSetting('integ_status_$status', 'connected');
       await app.setSetting(
-        'integ_checked_$id',
+        'integ_checked_$status',
         DateTime.now().toIso8601String(),
       );
       _snack(msg);
     } on IntegrationException catch (e) {
-      await app.setSetting('integ_status_$id', 'error');
+      await app.setSetting('integ_status_$status', 'error');
       _snack(e.message);
     } catch (e) {
-      await app.setSetting('integ_status_$id', 'error');
+      await app.setSetting('integ_status_$status', 'error');
       _snack('$e');
     } finally {
       if (mounted) setState(() => _busy[id] = false);
     }
+  }
+
+  Future<bool> _confirmDeleteKey(String label) async {
+    final l = L10n(ref.read(appStateProvider).language);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.tr('යතුර මකන්නද?', 'Delete this key?', 'キーを削除しますか？')),
+        content: Text(label),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(l.t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l.t('delete')),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
   }
 
   void _snack(String m) {
@@ -115,13 +165,14 @@ class _State extends ConsumerState<IntegrationsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
+                Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
                 status,
               ],
@@ -140,54 +191,95 @@ class _State extends ConsumerState<IntegrationsScreen> {
   }
 
   Future<void> _keyDialog(String storageKey, String label) async {
+    final l = L10n(ref.read(appStateProvider).language);
     final ctrl = TextEditingController();
+    String? errorText;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(label),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'ඔබේම යතුර මෙහි අලවන්න. එය Android Keystore ආරක්ෂිත ගබඩාවේ '
-              'සුරැකේ; නැවත පෙන්වන්නේ නැත. Chat එකේ යතුරු එවන්න එපා.',
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: ctrl,
-              obscureText: true,
-              autocorrect: false,
-              decoration: const InputDecoration(
-                hintText: 'API key',
-                border: OutlineInputBorder(),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          void submit() {
+            if (ctrl.text.trim().isEmpty) {
+              setDialogState(() => errorText = l.t('required'));
+              return;
+            }
+            Navigator.pop(ctx, true);
+          }
+
+          return AlertDialog(
+            title: Text(label),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    l.tr(
+                      'ඔබේම යතුර මෙහි අලවන්න. එය Android Keystore ආරක්ෂිත '
+                          'ගබඩාවේ සුරැකේ; නැවත පෙන්වන්නේ නැත. Chat එකේ යතුරු එවන්න එපා.',
+                      'Paste your own key here. It is stored in Android '
+                          'Keystore-backed secure storage and never shown again. '
+                          'Never send keys in chat.',
+                      '自分のキーをここに貼り付けてください。Android Keystore の'
+                          '安全なストレージに保存され、再表示されません。チャットでキーを送らないでください。',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: ctrl,
+                    obscureText: true,
+                    autocorrect: false,
+                    autofocus: true,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => submit(),
+                    onChanged: (_) {
+                      if (errorText != null) {
+                        setDialogState(() => errorText = null);
+                      }
+                    },
+                    decoration: InputDecoration(
+                      hintText: 'API key',
+                      border: const OutlineInputBorder(),
+                      errorText: errorText,
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('අවලංගු කරන්න Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('ආරක්ෂිතව සුරකින්න Save'),
-          ),
-        ],
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l.t('cancel')),
+              ),
+              FilledButton(
+                onPressed: submit,
+                child: Text(
+                  l.tr('ආරක්ෂිතව සුරකින්න', 'Save securely', '安全に保存'),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
-    if (ok == true && ctrl.text.trim().isNotEmpty) {
-      await SecureKeys.set(storageKey, ctrl.text);
-      await _refreshKeys();
-      _snack('සුරකින ලදී / Saved securely');
+    final value = ctrl.text.trim();
+    ctrl.dispose();
+    if (ok == true && value.isNotEmpty) {
+      try {
+        await SecureKeys.set(storageKey, value);
+        await _refreshKeys();
+        _snack(l.t('saved'));
+      } catch (e) {
+        _snack('${l.t('error')}: $e');
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
+    final l = app.l;
     return Scaffold(
-      appBar: AppBar(title: const Text('ඒකාබද්ධතා Integrations')),
+      appBar: AppBar(title: Text(l.tr('ඒකාබද්ධතා', 'Integrations', '連携'))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -215,7 +307,11 @@ class _State extends ConsumerState<IntegrationsScreen> {
                   labelText: 'නගරය City (e.g. Tokyo, Osaka, Colombo)',
                   border: OutlineInputBorder(),
                 ),
-                onSubmitted: (v) => app.setSetting('weather_city', v.trim()),
+                onSubmitted: (v) {
+                  if (v.trim().isNotEmpty) {
+                    app.setSetting('weather_city', v.trim());
+                  }
+                },
               ),
             ],
             actions: [
@@ -223,10 +319,18 @@ class _State extends ConsumerState<IntegrationsScreen> {
                 onPressed: _busy['weather'] == true
                     ? null
                     : () => _run('weather', () async {
-                        await app.setSetting('weather_city', _city.text.trim());
-                        final w = await WeatherService.fetchForCity(
-                          _city.text.trim(),
-                        );
+                        final city = _city.text.trim();
+                        if (city.isEmpty) {
+                          throw IntegrationException(
+                            l.tr(
+                              'නගරයක් ඇතුළත් කරන්න.',
+                              'Enter a city.',
+                              '都市を入力してください。',
+                            ),
+                          );
+                        }
+                        await app.setSetting('weather_city', city);
+                        final w = await WeatherService.fetchForCity(city);
                         return '${w.city}: ${w.temperatureC}°C, '
                             '${w.conditionLabel(app.language)}';
                       }),
@@ -295,15 +399,39 @@ class _State extends ConsumerState<IntegrationsScreen> {
               const SizedBox(height: 8),
               SegmentedButton<String>(
                 segments: const [
-                  ButtonSegment(value: 'auto', label: Text('Auto ස්වයංක්‍රීය')),
-                  ButtonSegment(value: 'manual', label: Text('Manual අතින්')),
+                  ButtonSegment(
+                    value: 'auto',
+                    label: Text(
+                      'Auto ස්වයංක්‍රීය',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  ButtonSegment(
+                    value: 'manual',
+                    label: Text(
+                      'Manual අතින්',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ],
-                selected: {app.settings['ai_mode'] ?? 'auto'},
+                selected: {
+                  app.settings['ai_mode'] == 'manual' ? 'manual' : 'auto',
+                },
                 onSelectionChanged: (s) => app.setSetting('ai_mode', s.first),
               ),
               if (app.settings['ai_mode'] == 'manual')
                 DropdownButtonFormField<String>(
-                  initialValue: app.settings['ai_manual_provider'] ?? 'gemini',
+                  isExpanded: true,
+                  initialValue:
+                      {
+                        ...AiProvider.values.map((p) => p.id),
+                        'pollinations',
+                        'llm7',
+                      }.contains(app.settings['ai_manual_provider'])
+                      ? app.settings['ai_manual_provider']
+                      : 'gemini',
                   decoration: const InputDecoration(
                     labelText: 'භාවිතා කරන AI එක',
                     border: OutlineInputBorder(),
@@ -362,8 +490,27 @@ class _State extends ConsumerState<IntegrationsScreen> {
                         labelText: 'Model (වෙනස් කළ හැක)',
                         border: OutlineInputBorder(),
                       ),
-                      onFieldSubmitted: (v) =>
-                          app.setSetting('ai_model_${provider.id}', v.trim()),
+                      onFieldSubmitted: (v) {
+                        if (v.trim().isNotEmpty) {
+                          app.setSetting('ai_model_${provider.id}', v.trim());
+                        }
+                      },
+                      onChanged: (v) {
+                        // Debounced save: persists even without pressing
+                        // Enter, without a settings write per keystroke.
+                        _modelSaveTimers[provider.id]?.cancel();
+                        _modelSaveTimers[provider.id] = Timer(
+                          const Duration(milliseconds: 800),
+                          () {
+                            if (v.trim().isNotEmpty) {
+                              app.setSetting(
+                                'ai_model_${provider.id}',
+                                v.trim(),
+                              );
+                            }
+                          },
+                        );
+                      },
                     ),
                     Wrap(
                       spacing: 8,
@@ -382,7 +529,7 @@ class _State extends ConsumerState<IntegrationsScreen> {
                         FilledButton(
                           onPressed: _busy['ai_${provider.id}'] == true
                               ? null
-                              : () => _run('ai', () async {
+                              : () => _run('ai_${provider.id}', () async {
                                   final key = await SecureKeys.get(
                                     provider.keyStorageKey,
                                   );
@@ -398,7 +545,7 @@ class _State extends ConsumerState<IntegrationsScreen> {
                                         provider.defaultModel,
                                     customBase: app.settings['ai_base_url'],
                                   );
-                                }),
+                                }, statusId: 'ai'),
                           child: const Text('පරීක්ෂා කරන්න Test'),
                         ),
                         IconButton(
@@ -411,15 +558,23 @@ class _State extends ConsumerState<IntegrationsScreen> {
                         IconButton(
                           icon: const Icon(Icons.arrow_downward),
                           tooltip: 'ප්‍රමුඛතාව අඩු කරන්න',
-                          onPressed: () => _moveProvider(app, provider.id, 1),
+                          onPressed: index == _orderedProviders(app).length - 1
+                              ? null
+                              : () => _moveProvider(app, provider.id, 1),
                         ),
                         if (_hasKey[provider.keyStorageKey] == true)
                           TextButton(
                             onPressed: () async {
+                              if (!await _confirmDeleteKey(provider.label)) {
+                                return;
+                              }
                               await SecureKeys.delete(provider.keyStorageKey);
                               await _refreshKeys();
+                              _snack(l.t('saved'));
                             },
-                            child: const Text('යතුර මකන්න'),
+                            child: Text(
+                              l.tr('යතුර මකන්න', 'Delete key', 'キーを削除'),
+                            ),
                           ),
                       ],
                     ),
@@ -492,6 +647,9 @@ class _State extends ConsumerState<IntegrationsScreen> {
               if (_hasKey['transport_api_key'] == true)
                 TextButton(
                   onPressed: () async {
+                    if (!await _confirmDeleteKey('ODPT consumer key')) {
+                      return;
+                    }
                     await SecureKeys.delete('transport_api_key');
                     await app.setSetting(
                       'integ_status_transport',
@@ -542,6 +700,7 @@ class _WeatherCardState extends ConsumerState<WeatherCard> {
   WeatherNow? _weather;
   String? _error;
   bool _loading = true;
+  int _generation = 0;
 
   @override
   void initState() {
@@ -550,8 +709,14 @@ class _WeatherCardState extends ConsumerState<WeatherCard> {
   }
 
   Future<void> _load() async {
+    final generation = ++_generation;
     final app = ref.read(appStateProvider);
-    final city = app.settings['weather_city'] ?? 'Tokyo';
+    final city = (app.settings['weather_city'] ?? 'Tokyo').trim().isEmpty
+        ? 'Tokyo'
+        : app.settings['weather_city']!.trim();
+    if (mounted && _weather != null) {
+      setState(() => _loading = true);
+    }
     // Show cached value immediately (smooth), then refresh.
     final cached = app.settings['weather_cache'];
     if (cached != null) {
@@ -569,7 +734,8 @@ class _WeatherCardState extends ConsumerState<WeatherCard> {
     }
     if (app.settings['data_saver'] == 'true' && _weather != null) {
       // Data saver: show cache only, no auto network load.
-      if (mounted) setState(() => _loading = false);
+      _loading = false;
+      if (mounted) setState(() {});
       return;
     }
     try {
@@ -579,7 +745,7 @@ class _WeatherCardState extends ConsumerState<WeatherCard> {
         '${w.city}|${w.temperatureC}|${w.weatherCode}|${w.rainChancePercent ?? ''}|${w.observedAt}',
         notify: false,
       );
-      if (mounted) {
+      if (mounted && generation == _generation) {
         setState(() {
           _weather = w;
           _error = null;
@@ -587,9 +753,16 @@ class _WeatherCardState extends ConsumerState<WeatherCard> {
         });
       }
     } on IntegrationException catch (e) {
-      if (mounted) {
+      if (mounted && generation == _generation) {
         setState(() {
           _error = e.message;
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted && generation == _generation) {
+        setState(() {
+          _error = '$e';
           _loading = false;
         });
       }
@@ -598,6 +771,14 @@ class _WeatherCardState extends ConsumerState<WeatherCard> {
 
   @override
   Widget build(BuildContext context) {
+    // Reload when the configured city changes elsewhere (Settings), instead
+    // of showing the previous city's weather until a manual refresh.
+    ref.listen(appStateProvider.select((a) => a.settings['weather_city']), (
+      previous,
+      next,
+    ) {
+      if (previous != next) _load();
+    });
     final app = ref.watch(appStateProvider);
     final w = _weather;
     final body = _loading
@@ -617,7 +798,11 @@ class _WeatherCardState extends ConsumerState<WeatherCard> {
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         subtitle: Text(body),
-        trailing: IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+        trailing: IconButton(
+          icon: const Icon(Icons.refresh),
+          tooltip: app.l.t('retry'),
+          onPressed: _loading ? null : _load,
+        ),
       ),
     );
   }
@@ -639,16 +824,27 @@ class _CurrencyState extends State<CurrencyConverter> {
   String? _error;
   bool _loading = false;
 
+  @override
+  void dispose() {
+    _amount.dispose();
+    _manualRate.dispose();
+    super.dispose();
+  }
+
   Future<void> _fetch() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final r = await CurrencyService.fetchJpyRates();
       if (mounted) setState(() => _rates = r);
     } on IntegrationException catch (e) {
       if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -662,8 +858,10 @@ class _CurrencyState extends State<CurrencyConverter> {
 
   @override
   Widget build(BuildContext context) {
-    final amount = double.tryParse(_amount.text) ?? 0;
-    double? result = _rates?.convert(amount, _from, _to);
+    final parsedAmount = double.tryParse(_amount.text.trim());
+    final amountValid = parsedAmount != null && parsedAmount >= 0;
+    final amount = amountValid ? parsedAmount : 0.0;
+    double? result = amountValid ? _rates?.convert(amount, _from, _to) : null;
     final manual = double.tryParse(_manualRate.text);
     if (result == null && manual != null && manual > 0) {
       result = amount * manual;
@@ -690,14 +888,20 @@ class _CurrencyState extends State<CurrencyConverter> {
         TextField(
           controller: _amount,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'ප්‍රමාණය Amount',
-            border: OutlineInputBorder(),
+            border: const OutlineInputBorder(),
+            errorText: _amount.text.trim().isEmpty || amountValid
+                ? null
+                : '0 හෝ ඊට වැඩි අගයක් / Enter a number ≥ 0',
           ),
           onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 8),
-        Row(
+        Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             dropdown(_from, (v) => setState(() => _from = v ?? 'JPY')),
             IconButton(
@@ -709,7 +913,6 @@ class _CurrencyState extends State<CurrencyConverter> {
               }),
             ),
             dropdown(_to, (v) => setState(() => _to = v ?? 'LKR')),
-            const Spacer(),
             FilledButton.icon(
               icon: const Icon(Icons.refresh),
               label: const Text('අනුපාත ගන්න'),
@@ -759,9 +962,22 @@ class _OnlineLookupState extends State<OnlineLookup> {
   String? _error;
   bool _loading = false;
 
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
   Future<void> _search() async {
     final q = _query.text.trim();
-    if (q.isEmpty) return;
+    if (q.isEmpty) {
+      setState(
+        () => _error =
+            'Kanji අකුරක් හෝ වචනයක් ඇතුළත් කරන්න. '
+            'Enter a kanji or word.',
+      );
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -769,7 +985,7 @@ class _OnlineLookupState extends State<OnlineLookup> {
     });
     final buf = StringBuffer();
     try {
-      if (q.length == 1) {
+      if (q.runes.length == 1) {
         final k = await KanjiService.lookup(q);
         buf.writeln('${k.kanji} — ${k.meanings.join(', ')}');
         buf.writeln('On: ${k.onReadings.join('、')}');

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_state.dart';
+import '../core/l10n.dart';
 import '../core/logic.dart' show fmtDate;
 import '../core/notifications.dart';
 
@@ -47,19 +48,23 @@ class _PomodoroState extends ConsumerState<PomodoroScreen> {
           if (!wasBreak) _sessions++;
           _secondsLeft = (_break ? 5 : _minutes) * 60;
         });
-        await NotificationService.showNow(
-          id: 730001,
-          title: wasBreak
-              ? 'විවේකය ඉවරයි Break over'
-              : 'සැසිය සම්පූර්ණයි Session complete',
-          body: wasBreak
-              ? 'නැවත අවධානය යොමු කරන්න.'
-              : 'විනාඩි 5ක විවේකයක් ගන්න.',
-        );
-        // Log study session progress.
+        try {
+          await NotificationService.showNow(
+            id: 730001,
+            title: wasBreak
+                ? 'විවේකය ඉවරයි Break over'
+                : 'සැසිය සම්පූර්ණයි Session complete',
+            body: wasBreak
+                ? 'නැවත අවධානය යොමු කරන්න.'
+                : 'විනාඩි 5ක විවේකයක් ගන්න.',
+          );
+        } catch (_) {
+          // Notification failure must not break the timer.
+        }
+        // Log study session progress (skipped silently if the DB failed).
         if (!wasBreak) {
           final app = ref.read(appStateProvider);
-          await app.db!.insert('study_progress', {
+          await app.db?.insert('study_progress', {
             'item_key': 'pomodoro:${DateTime.now().millisecondsSinceEpoch}',
             'item_type': 'pomodoro',
             'level': _focus,
@@ -80,13 +85,14 @@ class _PomodoroState extends ConsumerState<PomodoroScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = L10n(ref.watch(appStateProvider.select((a) => a.language)));
     final mm = (_secondsLeft ~/ 60).toString().padLeft(2, '0');
     final ss = (_secondsLeft % 60).toString().padLeft(2, '0');
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         Text(
-          'අවධානය Focus timer (Pomodoro)',
+          l.tr('අවධානය (Pomodoro)', 'Focus timer (Pomodoro)', '集中タイマー（ポモドーロ）'),
           style: Theme.of(context).textTheme.titleMedium,
         ),
         const SizedBox(height: 12),
@@ -99,8 +105,9 @@ class _PomodoroState extends ConsumerState<PomodoroScreen> {
         Center(
           child: Text(
             _break
-                ? 'විවේකය Break (විනාඩි 5)'
-                : 'අවධානය Focus · සැසි $_sessions',
+                ? l.tr('විවේකය (විනාඩි 5)', 'Break (5 min)', '休憩（5分）')
+                : '${l.tr('අවධානය', 'Focus', '集中')} · '
+                      '${l.tr('සැසි', 'Sessions', 'セッション')} $_sessions',
           ),
         ),
         const SizedBox(height: 12),
@@ -110,7 +117,7 @@ class _PomodoroState extends ConsumerState<PomodoroScreen> {
           children: [
             for (final m in [15, 25, 45, 60])
               ChoiceChip(
-                label: Text('විනාඩි $m'),
+                label: Text(l.tr('විනාඩි $m', '$m min', '$m分')),
                 selected: _minutes == m,
                 onSelected: (_) => setState(() {
                   _minutes = m;
@@ -122,9 +129,10 @@ class _PomodoroState extends ConsumerState<PomodoroScreen> {
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           initialValue: _focus,
-          decoration: const InputDecoration(
-            labelText: 'අවධානය Focus on',
-            border: OutlineInputBorder(),
+          isExpanded: true,
+          decoration: InputDecoration(
+            labelText: l.tr('අවධානය', 'Focus on', '集中するもの'),
+            border: const OutlineInputBorder(),
           ),
           items: const [
             DropdownMenuItem(
@@ -144,18 +152,19 @@ class _PomodoroState extends ConsumerState<PomodoroScreen> {
           onChanged: (v) => setState(() => _focus = v ?? _focus),
         ),
         const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
           children: [
             FilledButton.icon(
               icon: Icon(_running ? Icons.pause : Icons.play_arrow),
-              label: Text(_running ? 'නවත්වන්න Pause' : 'ආරම්භ කරන්න Start'),
+              label: Text(_running ? l.t('pause') : l.t('start')),
               onPressed: _toggle,
             ),
-            const SizedBox(width: 8),
             OutlinedButton.icon(
               icon: const Icon(Icons.restart_alt),
-              label: const Text('Reset'),
+              label: Text(l.t('restart')),
               onPressed: () => setState(() {
                 _timer?.cancel();
                 _running = false;
@@ -184,31 +193,48 @@ class _SearchState extends ConsumerState<GlobalSearchScreen> {
   List<(String, String, int)> _results = const [];
   Timer? _debounce;
   bool _busy = false;
+  int _generation = 0;
 
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _query.dispose();
+    super.dispose();
+  }
+
+  // (table, l10n key for the module label, module index)
   static const _sources = <(String, String, int)>[
-    ('tasks', 'Planner', 1),
-    ('transactions', 'Finance', 2),
-    ('documents', 'Documents', 4),
-    ('work_shifts', 'Work', 5),
-    ('transport_routes', 'Transport', 6),
-    ('shopping_items', 'Food & Shopping', 7),
-    ('recipes', 'Food & Shopping', 7),
-    ('habits', 'Wellness', 8),
-    ('library_items', 'Library', 11),
-    ('travel_plans', 'Travel', 12),
-    ('accounts', 'Finance', 2),
-    ('debts', 'Finance', 2),
+    ('tasks', 'planner', 1),
+    ('transactions', 'finance', 2),
+    ('documents', 'documents', 4),
+    ('work_shifts', 'work', 5),
+    ('transport_routes', 'transport', 6),
+    ('shopping_items', 'food', 7),
+    ('recipes', 'food', 7),
+    ('habits', 'wellness', 8),
+    ('library_items', 'library', 11),
+    ('travel_plans', 'travel', 12),
+    ('accounts', 'finance', 2),
+    ('debts', 'finance', 2),
   ];
 
   Future<void> _search() async {
+    if (!mounted) return;
+    final generation = ++_generation;
     final q = _query.text.trim().toLowerCase();
-    if (q.isEmpty) return;
+    if (q.isEmpty) {
+      setState(() {
+        _results = const [];
+        _busy = false;
+      });
+      return;
+    }
     setState(() => _busy = true);
     final app = ref.read(appStateProvider);
     final out = <(String, String, int)>[];
     for (final (table, label, index) in _sources) {
       try {
-        final rows = await app.db!.list(table);
+        final rows = await app.db?.list(table) ?? const [];
         for (final r in rows) {
           final haystack =
               '${r['title'] ?? ''} ${r['category'] ?? ''} ${r['note'] ?? ''} ${r['employer'] ?? ''}'
@@ -221,7 +247,8 @@ class _SearchState extends ConsumerState<GlobalSearchScreen> {
         // Table may not exist in older DBs; skip.
       }
     }
-    if (mounted) {
+    // Ignore stale results if a newer search started meanwhile.
+    if (mounted && generation == _generation) {
       setState(() {
         _results = out.take(60).toList();
         _busy = false;
@@ -231,8 +258,11 @@ class _SearchState extends ConsumerState<GlobalSearchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = L10n(ref.watch(appStateProvider.select((a) => a.language)));
     return Scaffold(
-      appBar: AppBar(title: const Text('සියල්ල සොයන්න Global search')),
+      appBar: AppBar(
+        title: Text(l.tr('සියල්ල සොයන්න', 'Global search', '全体検索')),
+      ),
       body: Column(
         children: [
           Padding(
@@ -240,10 +270,14 @@ class _SearchState extends ConsumerState<GlobalSearchScreen> {
             child: TextField(
               controller: _query,
               autofocus: true,
-              decoration: const InputDecoration(
-                hintText: 'කාර්ය, වියදම්, ලේඛන… Search everything',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.search),
+              decoration: InputDecoration(
+                hintText: l.tr(
+                  'කාර්ය, වියදම්, ලේඛන…',
+                  'Tasks, expenses, documents…',
+                  'タスク・支出・書類…',
+                ),
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.search),
               ),
               onSubmitted: (_) => _search(),
               onChanged: (_) {
@@ -255,7 +289,17 @@ class _SearchState extends ConsumerState<GlobalSearchScreen> {
           if (_busy) const LinearProgressIndicator(),
           Expanded(
             child: _results.isEmpty
-                ? const Center(child: Text('ප්‍රතිඵල මෙහි පෙන්වයි.'))
+                ? Center(
+                    child: Text(
+                      _query.text.trim().isEmpty
+                          ? l.tr(
+                              'ප්‍රතිඵල මෙහි පෙන්වයි.',
+                              'Results will appear here.',
+                              '結果がここに表示されます。',
+                            )
+                          : l.tr('ප්‍රතිඵල නැත.', 'No results.', '結果がありません。'),
+                    ),
+                  )
                 : ListView.builder(
                     itemCount: _results.length,
                     itemBuilder: (context, i) {
@@ -263,7 +307,7 @@ class _SearchState extends ConsumerState<GlobalSearchScreen> {
                       return ListTile(
                         leading: const Icon(Icons.search),
                         title: Text(r.$1),
-                        subtitle: Text(r.$2),
+                        subtitle: Text(l.t(r.$2)),
                         onTap: () {
                           Navigator.pop(context);
                           widget.goTo(r.$3);

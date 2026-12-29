@@ -30,6 +30,8 @@ class _State extends ConsumerState<DictionaryScreen> {
   List<DictEntry> _results = const [];
   String? _message;
   bool _busy = false;
+  bool _searched = false;
+  int _searchSeq = 0;
   double? _progress;
   String _progressStage = '';
   int _packCount = 0;
@@ -42,18 +44,32 @@ class _State extends ConsumerState<DictionaryScreen> {
   }
 
   Future<void> _refreshPack() async {
-    final db = await DictionaryDb.open();
-    final count = await db.entryCount();
-    final kind = await db.meta('pack_kind');
-    final version = await db.meta('pack_version');
-    if (mounted) {
-      setState(() {
-        _packCount = count;
-        _packInfo = kind == null
-            ? null
-            : '$kind pack · $version · $count entries';
-      });
+    try {
+      final db = await DictionaryDb.open();
+      final count = await db.entryCount();
+      final kind = await db.meta('pack_kind');
+      final version = await db.meta('pack_version');
+      if (mounted) {
+        setState(() {
+          _packCount = count;
+          _packInfo = kind == null
+              ? null
+              : '$kind pack · $version · $count entries';
+        });
+      }
+    } catch (_) {
+      // Pack info is optional; search still works with starter data.
     }
+  }
+
+  /// Katakana -> hiragana so ミズ finds みず/水 readings; also trims spaces.
+  static String _normalizeQuery(String q) {
+    final buf = StringBuffer();
+    for (final rune in q.trim().runes) {
+      // Katakana block ァ-ヶ maps to hiragana by -0x60.
+      buf.writeCharCode(rune >= 0x30A1 && rune <= 0x30F6 ? rune - 0x60 : rune);
+    }
+    return buf.toString();
   }
 
   String? _starterSinhala(DictEntry e) {
@@ -64,61 +80,102 @@ class _State extends ConsumerState<DictionaryScreen> {
   }
 
   Future<void> _searchOffline() async {
-    final q = _query.text.trim();
-    if (q.isEmpty) return;
+    final app = ref.read(appStateProvider);
+    final raw = _query.text.trim();
+    if (raw.isEmpty) {
+      setState(() {
+        _results = const [];
+        _searched = false;
+        _message = app.l.tr(
+          'සොයන්න වචනයක් දාන්න (සිංහල/English/ජපන්/romaji).',
+          'Type a word to search (Sinhala/English/Japanese/romaji).',
+          '検索する単語を入力してください。',
+        );
+      });
+      return;
+    }
+    final seq = ++_searchSeq;
     setState(() {
       _busy = true;
       _message = null;
     });
-    final db = await DictionaryDb.open();
-    await db.addHistory(q);
-    final dbResults = await db.search(q);
-    // Always merge starter dataset (has Sinhala meanings), even when a
-    // pack is downloaded, so Sinhala/English queries always find it.
-    final starter = searchStarterVocab(q)
-        .map(
-          (v) => DictEntry(
-            id: 'starter:${v.word}',
-            kanjiForms: [v.word],
-            kanaForms: [v.reading],
-            romaji: v.romaji,
-            pos: [v.type],
-            glossesEn: [v.en],
-            common: true,
-            sinhala: v.si,
-            source: 'starter',
+    try {
+      // Try the raw query plus kana-normalized / lowercased variants so
+      // katakana, romaji and English capitalisation all hit local data.
+      final variants = <String>{
+        raw,
+        _normalizeQuery(raw),
+        raw.toLowerCase(),
+      }.where((v) => v.isNotEmpty).toList();
+      final db = await DictionaryDb.open();
+      await db.addHistory(raw);
+      final dbResults = <DictEntry>[];
+      for (final v in variants) {
+        dbResults.addAll(await db.search(v));
+      }
+      // Always merge starter dataset (has Sinhala meanings), even when a
+      // pack is downloaded, so Sinhala/English queries always find it.
+      final starter = <DictEntry>[];
+      for (final v in variants) {
+        starter.addAll(
+          searchStarterVocab(v).map(
+            (w) => DictEntry(
+              id: 'starter:${w.word}',
+              kanjiForms: [w.word],
+              kanaForms: [w.reading],
+              romaji: w.romaji,
+              pos: [w.type],
+              glossesEn: [w.en],
+              common: true,
+              sinhala: w.si,
+              source: 'starter',
+            ),
           ),
-        )
-        .toList();
-    final seen = <String>{};
-    final results = <DictEntry>[
-      for (final e in [...starter, ...dbResults])
-        if (seen.add('${e.headword}|${e.reading}')) e,
-    ];
-    if (results.isEmpty && mounted) {
-      // No local match: try online automatically instead of a dead end.
-      setState(() => _busy = false);
-      await _searchOnline();
-      return;
-    }
-    if (mounted) {
+        );
+      }
+      final seen = <String>{};
+      final results = <DictEntry>[
+        for (final e in [...starter, ...dbResults])
+          if (seen.add('${e.headword}|${e.reading}')) e,
+      ];
+      if (!mounted || seq != _searchSeq) return;
+      if (results.isEmpty) {
+        // No local match: try online automatically instead of a dead end.
+        await _searchOnline(seq: seq);
+        return;
+      }
       setState(() {
         _results = results;
+        _searched = true;
         _busy = false;
-        _message = results.isEmpty
-            ? 'ප්‍රතිඵල නැත. වෙන වචනයක් උත්සාහ කරන්න.'
-            : null;
+        _message = null;
+      });
+    } catch (_) {
+      if (!mounted || seq != _searchSeq) return;
+      setState(() {
+        _busy = false;
+        _searched = true;
+        _results = const [];
+        _message = app.l.tr(
+          'සෙවීම අසාර්ථකයි. නැවත උත්සාහ කරන්න.',
+          'Search failed. Please try again.',
+          '検索に失敗しました。もう一度お試しください。',
+        );
       });
     }
   }
 
-  Future<void> _searchOnline() async {
+  Future<void> _searchOnline({int? seq}) async {
+    final app = ref.read(appStateProvider);
     final q = _query.text.trim();
     if (q.isEmpty) return;
-    setState(() {
-      _busy = true;
-      _message = null;
-    });
+    final mySeq = seq ?? ++_searchSeq;
+    if (mounted) {
+      setState(() {
+        _busy = true;
+        _message = null;
+      });
+    }
     try {
       final entries = await JishoService.search(q);
       final dictEntries = entries
@@ -138,17 +195,41 @@ class _State extends ConsumerState<DictionaryScreen> {
       final db = await DictionaryDb.open();
       await db.cacheEntries(dictEntries);
       await db.addHistory(q);
-      if (mounted) {
+      if (mounted && mySeq == _searchSeq) {
         setState(() {
           _results = dictEntries;
-          _message =
-              'Jisho.org (undocumented public endpoint) — cached offline.';
+          _searched = true;
+          _message = dictEntries.isEmpty
+              ? app.l.tr(
+                  'ප්‍රතිඵල නැත. වෙන වචනයක් උත්සාහ කරන්න.',
+                  'No results. Try another word.',
+                  '結果がありません。別の単語をお試しください。',
+                )
+              : 'Jisho.org (undocumented public endpoint) — cached offline.';
         });
       }
     } on IntegrationException catch (e) {
-      if (mounted) setState(() => _message = e.message);
+      if (mounted && mySeq == _searchSeq) {
+        setState(() {
+          _results = const [];
+          _searched = true;
+          _message = e.message;
+        });
+      }
+    } catch (_) {
+      if (mounted && mySeq == _searchSeq) {
+        setState(() {
+          _results = const [];
+          _searched = true;
+          _message = app.l.tr(
+            'Online සෙවීම අසාර්ථකයි.',
+            'Online search failed.',
+            'オンライン検索に失敗しました。',
+          );
+        });
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && mySeq == _searchSeq) setState(() => _busy = false);
     }
   }
 
@@ -196,7 +277,12 @@ class _State extends ConsumerState<DictionaryScreen> {
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
     return ListView(
-      padding: const EdgeInsets.all(12),
+      padding: EdgeInsets.fromLTRB(
+        12,
+        12,
+        12,
+        12 + MediaQuery.viewInsetsOf(context).bottom,
+      ),
       children: [
         Text(
           app.l.t('dictionary'),
@@ -220,6 +306,7 @@ class _State extends ConsumerState<DictionaryScreen> {
                   hintText: '水 / みず / mizu / water / වතුර',
                   border: OutlineInputBorder(),
                 ),
+                textInputAction: TextInputAction.search,
                 onSubmitted: (_) => _searchOffline(),
               ),
             ),
@@ -251,12 +338,16 @@ class _State extends ConsumerState<DictionaryScreen> {
             if (_packCount > 0)
               TextButton.icon(
                 icon: const Icon(Icons.delete),
-                label: const Text('Pack එක මකන්න'),
-                onPressed: () async {
-                  final db = await DictionaryDb.open();
-                  await db.deletePack();
-                  await _refreshPack();
-                },
+                label: Text(app.l.tr('Pack එක මකන්න', 'Delete pack', 'パックを削除')),
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        try {
+                          final db = await DictionaryDb.open();
+                          await db.deletePack();
+                          await _refreshPack();
+                        } catch (_) {}
+                      },
               ),
           ],
         ),
@@ -268,6 +359,18 @@ class _State extends ConsumerState<DictionaryScreen> {
         if (_busy && _progress == null) const LinearProgressIndicator(),
         if (_message != null) Text(_message!),
         const Divider(),
+        if (_searched && !_busy && _results.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              app.l.tr(
+                'ප්‍රතිඵල නැත. වෙන වචනයක් උත්සාහ කරන්න.',
+                'No results. Try another word.',
+                '結果がありません。別の単語をお試しください。',
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ),
         for (final e in _results)
           Card(
             child: ListTile(
@@ -310,7 +413,15 @@ class _DetailState extends ConsumerState<_WordDetail> {
   List<ExampleSentence> _examples = const [];
   String? _message;
   String? _aiSinhala;
+  bool _aiBusy = false;
+  bool _saving = false;
   late final TextEditingController _sinhalaCtrl;
+
+  @override
+  void dispose() {
+    _sinhalaCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -325,11 +436,16 @@ class _DetailState extends ConsumerState<_WordDetail> {
       if (mounted) setState(() => _examples = ex);
     } on IntegrationException catch (e) {
       if (mounted) setState(() => _message = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _message = 'උදාහරණ පටවන්න බැරි වුණා.');
+      }
     }
   }
 
   Future<void> _addFlashcard() async {
     final app = ref.read(appStateProvider);
+    if (app.db == null) return;
     final e = widget.entry;
     final key = 'vocab:${e.headword}';
     final rows = await app.db!.list(
@@ -361,7 +477,11 @@ class _DetailState extends ConsumerState<_WordDetail> {
   }
 
   Future<void> _aiTranslate() async {
-    setState(() => _message = 'AI පරිවර්තනය කරමින්…');
+    if (_aiBusy) return;
+    setState(() {
+      _aiBusy = true;
+      _message = 'AI පරිවර්තනය කරමින්…';
+    });
     try {
       final text = await FreeAiService.pollinations(
         'Translate this English dictionary meaning to Sinhala only, '
@@ -375,11 +495,16 @@ class _DetailState extends ConsumerState<_WordDetail> {
       }
     } on IntegrationException catch (e) {
       if (mounted) setState(() => _message = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _message = 'AI පරිවර්තනය අසාර්ථකයි.');
+    } finally {
+      if (mounted) setState(() => _aiBusy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final app = ref.watch(appStateProvider);
     final e = widget.entry;
     final kanjiChars = e.headword.runes
         .map(String.fromCharCode)
@@ -388,7 +513,12 @@ class _DetailState extends ConsumerState<_WordDetail> {
     return Scaffold(
       appBar: AppBar(title: Text(e.headword)),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          16 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
         children: [
           Text(
             '${e.headword}  ${e.reading}  (${e.romaji})',
@@ -412,27 +542,71 @@ class _DetailState extends ConsumerState<_WordDetail> {
                 icon: const Icon(Icons.volume_up),
                 label: const Text('උච්චාරණය Listen'),
                 onPressed: () async {
-                  final tts = FlutterTts();
-                  await tts.setLanguage('ja-JP');
-                  await tts.setSpeechRate(0.45);
-                  await tts.speak(e.headword);
+                  try {
+                    final tts = FlutterTts();
+                    await tts.setLanguage('ja-JP');
+                    await tts.setSpeechRate(0.45);
+                    await tts.speak(e.headword);
+                  } catch (_) {}
                 },
               ),
               FilledButton(
-                onPressed: () async {
-                  final db = await DictionaryDb.open();
-                  await db.setSinhala(e.id, _sinhalaCtrl.text.trim());
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('සුරකින ලදී Saved')),
-                    );
-                  }
-                },
-                child: const Text('සිංහල අර්ථය සුරකින්න'),
+                onPressed: _saving
+                    ? null
+                    : () async {
+                        setState(() => _saving = true);
+                        try {
+                          final db = await DictionaryDb.open();
+                          // Cache starter/Jisho entries too, otherwise the
+                          // saved Sinhala meaning never joins back on search.
+                          await db.cacheEntries([e]);
+                          await db.setSinhala(e.id, _sinhalaCtrl.text.trim());
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  app.l.tr('සුරකින ලදී', 'Saved', '保存しました'),
+                                ),
+                              ),
+                            );
+                          }
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  app.l.tr(
+                                    'සුරකින්න බැරි වුණා',
+                                    'Could not save',
+                                    '保存できませんでした',
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                        } finally {
+                          if (mounted) setState(() => _saving = false);
+                        }
+                      },
+                child: Text(
+                  app.l.tr(
+                    'සිංහල අර්ථය සුරකින්න',
+                    'Save Sinhala meaning',
+                    'シンハラ語の意味を保存',
+                  ),
+                ),
               ),
               OutlinedButton(
-                onPressed: _aiTranslate,
-                child: const Text('AI වලින් සිංහලට'),
+                onPressed: _aiBusy ? null : _aiTranslate,
+                child: Text(
+                  _aiBusy
+                      ? app.l.tr('පරිවර්තනය කරමින්…', 'Translating…', '翻訳中…')
+                      : app.l.tr(
+                          'AI වලින් සිංහලට',
+                          'AI to Sinhala',
+                          'AIでシンハラ語へ',
+                        ),
+                ),
               ),
               FilledButton.tonalIcon(
                 icon: const Icon(Icons.style),
@@ -476,6 +650,8 @@ class _DetailState extends ConsumerState<_WordDetail> {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           if (_message != null) Text(_message!),
+          if (_examples.isEmpty && _message == null)
+            Text(app.l.tr('උදාහරණ නැත.', 'No examples yet.', '例文がまだありません。')),
           for (final ex in _examples)
             Card(
               child: ListTile(

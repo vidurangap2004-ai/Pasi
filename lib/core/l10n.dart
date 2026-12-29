@@ -2,7 +2,12 @@
 /// English and Japanese are selectable in Settings. Missing keys fall back
 /// to Sinhala, then English.
 class L10n {
-  L10n(this.lang);
+  L10n(String lang)
+    : lang = switch (lang.toLowerCase().split(RegExp('[-_]')).first) {
+        'en' => 'en',
+        'ja' => 'ja',
+        _ => 'si',
+      };
   final String lang; // 'si' | 'en' | 'ja'
   String t(String key) =>
       _strings[lang]?[key] ??
@@ -87,6 +92,15 @@ class L10n {
       'feed': 'මගේ Feed එක',
       'allModules': 'සියලුම කොටස්',
       'tapToOpen': 'ඔබලා විවෘත කරන්න',
+      'close': 'වසන්න',
+      'retry': 'නැවත උත්සාහ කරන්න',
+      'error': 'දෝෂයක් සිදු විය',
+      'required': 'මෙය අනිවාර්යයි',
+      'saved': 'සුරකින ලදී',
+      'start': 'ආරම්භ කරන්න',
+      'pause': 'නවත්වන්න',
+      'restart': 'නැවත ආරම්භ කරන්න',
+      'test': 'පරීක්ෂා කරන්න',
     },
     'en': {
       'appName': 'MyLife OS',
@@ -155,6 +169,15 @@ class L10n {
       'feed': 'My Feed',
       'allModules': 'All sections',
       'tapToOpen': 'Tap to open',
+      'close': 'Close',
+      'retry': 'Retry',
+      'error': 'Something went wrong',
+      'required': 'This is required',
+      'saved': 'Saved',
+      'start': 'Start',
+      'pause': 'Pause',
+      'restart': 'Restart',
+      'test': 'Test',
     },
     'ja': {
       'appName': 'MyLife OS',
@@ -223,6 +246,15 @@ class L10n {
       'feed': 'マイフィード',
       'allModules': 'すべてのセクション',
       'tapToOpen': 'タップして開く',
+      'close': '閉じる',
+      'retry': '再試行',
+      'error': 'エラーが発生しました',
+      'required': '必須です',
+      'saved': '保存しました',
+      'start': '開始',
+      'pause': '一時停止',
+      'restart': '再スタート',
+      'test': 'テスト',
     },
   };
 }

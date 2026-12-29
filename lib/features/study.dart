@@ -14,27 +14,36 @@ import 'study_data.dart';
 
 const levels = ['N5', 'N4', 'N3', 'N2', 'N1'];
 
-class StudyScreen extends StatelessWidget {
+class StudyScreen extends ConsumerWidget {
   const StudyScreen({super.key});
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final app = ref.watch(appStateProvider);
+    String tr(String si, String en, String ja) => app.l.tr(si, en, ja);
     return TabbedModule(
       tabs: [
-        ('ශබ්දකෝෂය Dictionary', const DictionaryScreen()),
-        ('කනා Kana', const _Kana()),
-        ('වචන Vocab', const _VocabList()),
-        ('ව්‍යාකරණ Grammar', const _GrammarList()),
-        ('කන්ජි Kanji', const _KanjiList()),
+        (tr('ශබ්දකෝෂය', 'Dictionary', '辞書'), const DictionaryScreen()),
+        (tr('කනා', 'Kana', 'かな'), const _Kana()),
+        (tr('වචන', 'Vocab', '単語'), const _VocabList()),
+        (tr('ව්‍යාකරණ', 'Grammar', '文法'), const _GrammarList()),
+        (tr('කන්ජි', 'Kanji', '漢字'), const _KanjiList()),
         ('Flashcards', const _Flashcards()),
-        ('Quiz / ප්‍රශ්න', const _Quiz()),
-        ('Progress / ප්‍රගතිය', const _Progress()),
-        ('Online සෙවීම', const OnlineLookup()),
-        ('ලිවීම Writing', const StrokePractice()),
-        ('අවධානය Focus', const PomodoroScreen()),
+        (tr('ප්‍රශ්න', 'Quiz', 'クイズ'), const _Quiz()),
+        (tr('ප්‍රගතිය', 'Progress', '進捗'), const _Progress()),
+        (tr('Online සෙවීම', 'Online lookup', 'オンライン検索'), const OnlineLookup()),
+        (tr('ලිවීම', 'Writing', '書く練習'), const StrokePractice()),
+        (tr('අවධානය', 'Focus', '集中'), const PomodoroScreen()),
       ],
     );
   }
 }
+
+Widget _empty(BuildContext context, String text) => Center(
+  child: Padding(
+    padding: const EdgeInsets.all(24),
+    child: Text(text, textAlign: TextAlign.center),
+  ),
+);
 
 Widget _notice(BuildContext context, String text) => Card(
   margin: const EdgeInsets.all(12),
@@ -60,6 +69,7 @@ class _KanaState extends State<_Kana> {
     return Column(
       children: [
         SegmentedButton<bool>(
+          showSelectedIcon: false,
           segments: const [
             ButtonSegment(value: false, label: Text('ひらがな Hiragana')),
             ButtonSegment(value: true, label: Text('カタカナ Katakana')),
@@ -103,7 +113,12 @@ class _KanaState extends State<_Kana> {
                         _katakana ? k.katakana : k.hiragana,
                         style: const TextStyle(fontSize: 26),
                       ),
-                      Text(k.romaji, style: const TextStyle(fontSize: 11)),
+                      Text(
+                        k.romaji,
+                        style: const TextStyle(fontSize: 11),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ],
                   ),
                 ),
@@ -184,7 +199,10 @@ class _VocabState extends State<_VocabList> {
         ),
         Expanded(
           child: items.isEmpty
-              ? const Center(child: Text('No starter items at this level yet.'))
+              ? _empty(
+                  context,
+                  'මෙම මට්ටමේ/සෙවුමට අයිතම නැත. No starter items match.',
+                )
               : ListView.builder(
                   itemCount: items.length,
                   itemBuilder: (context, i) {
@@ -231,27 +249,35 @@ class _GrammarState extends State<_GrammarList> {
       children: [
         _LevelFilter(_level, (v) => setState(() => _level = v)),
         Expanded(
-          child: ListView.builder(
-            itemCount: items.length,
-            itemBuilder: (context, i) {
-              final g = items[i];
-              return Card(
-                margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                child: ExpansionTile(
-                  title: Text(g.pattern),
-                  subtitle: Text('${g.si} · ${g.level}'),
-                  children: [
-                    ListTile(
-                      title: Text(
-                        'English: ${g.en}\nFormation: ${g.formation}\nUsage: ${g.usage}\n'
-                        'Example: ${g.example}\nCommon mistake / පොදු වැරැද්ද: ${g.mistake}',
+          child: items.isEmpty
+              ? _empty(
+                  context,
+                  'මෙම මට්ටමේ ව්‍යාකරණ නැත. No grammar at this level yet.',
+                )
+              : ListView.builder(
+                  itemCount: items.length,
+                  itemBuilder: (context, i) {
+                    final g = items[i];
+                    return Card(
+                      margin: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
                       ),
-                    ),
-                  ],
+                      child: ExpansionTile(
+                        title: Text(g.pattern),
+                        subtitle: Text('${g.si} · ${g.level}'),
+                        children: [
+                          ListTile(
+                            title: Text(
+                              'English: ${g.en}\nFormation: ${g.formation}\nUsage: ${g.usage}\n'
+                              'Example: ${g.example}\nCommon mistake / පොදු වැරැද්ද: ${g.mistake}',
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
-              );
-            },
-          ),
         ),
       ],
     );
@@ -275,47 +301,60 @@ class _KanjiState extends State<_KanjiList> {
       children: [
         _LevelFilter(_level, (v) => setState(() => _level = v)),
         Expanded(
-          child: GridView.builder(
-            padding: const EdgeInsets.all(12),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 4,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-            ),
-            itemCount: items.length,
-            itemBuilder: (context, i) {
-              final k = items[i];
-              return Card(
-                child: InkWell(
-                  onTap: () => showDialog<void>(
-                    context: context,
-                    builder: (_) => AlertDialog(
-                      title: Text(k.char, style: const TextStyle(fontSize: 48)),
-                      content: Text(
-                        'On-yomi: ${k.onYomi}\nKun-yomi: ${k.kunYomi}\n'
-                        'සිංහල: ${k.si}\nEnglish: ${k.en}\nExamples: ${k.examples}\n'
-                        'Level (starter grouping): ${k.level}\n\n'
-                        'Stroke-order data requires a licensed dataset — not included in v0.1.',
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text('OK'),
+          child: items.isEmpty
+              ? _empty(
+                  context,
+                  'මෙම මට්ටමේ කන්ජි නැත. No kanji at this level yet.',
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.all(12),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 4,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                  ),
+                  itemCount: items.length,
+                  itemBuilder: (context, i) {
+                    final k = items[i];
+                    return Card(
+                      child: InkWell(
+                        onTap: () => showDialog<void>(
+                          context: context,
+                          builder: (_) => AlertDialog(
+                            title: Text(
+                              k.char,
+                              style: const TextStyle(fontSize: 48),
+                            ),
+                            content: Text(
+                              'On-yomi: ${k.onYomi}\nKun-yomi: ${k.kunYomi}\n'
+                              'සිංහල: ${k.si}\nEnglish: ${k.en}\nExamples: ${k.examples}\n'
+                              'Level (starter grouping): ${k.level}\n\n'
+                              'Stroke-order data requires a licensed dataset — not included in v0.1.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text('OK'),
+                              ),
+                            ],
+                          ),
                         ),
-                      ],
-                    ),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(k.char, style: const TextStyle(fontSize: 32)),
-                      Text(k.si, style: const TextStyle(fontSize: 11)),
-                    ],
-                  ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(k.char, style: const TextStyle(fontSize: 32)),
+                            Text(
+                              k.si,
+                              style: const TextStyle(fontSize: 11),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              );
-            },
-          ),
         ),
       ],
     );
@@ -329,6 +368,7 @@ Future<void> _recordReview(
   String level,
   int quality,
 ) async {
+  if (app.db == null) return;
   final rows = await app.db!.list(
     'study_progress',
     where: 'item_key = ?',
@@ -355,7 +395,8 @@ Future<void> _recordReview(
       (r['ease'] as num?)?.toDouble() ?? 2.5,
       quality,
     );
-    await app.db!.update('study_progress', r['id'] as int, {
+    if (r['id'] is! num) return;
+    await app.db!.update('study_progress', (r['id'] as num).toInt(), {
       'interval_days': interval,
       'ease': updatedEase((r['ease'] as num?)?.toDouble() ?? 2.5, quality),
       'repetitions': ((r['repetitions'] as num?)?.toInt() ?? 0) + 1,
@@ -376,14 +417,20 @@ class _Flashcards extends ConsumerStatefulWidget {
 class _FlashState extends ConsumerState<_Flashcards> {
   int _index = 0;
   bool _show = false;
+  bool _grading = false;
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
+    if (vocabData.isEmpty) {
+      return _empty(context, app.l.t('noData'));
+    }
     final v = vocabData[_index % vocabData.length];
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text('Card ${_index + 1} / ${vocabData.length} · ${v.level}'),
+        Text(
+          '${app.l.tr('කාඩ්පත', 'Card', 'カード')} ${(_index % vocabData.length) + 1} / ${vocabData.length} · ${v.level}',
+        ),
         Card(
           child: InkWell(
             onTap: () => setState(() => _show = !_show),
@@ -400,38 +447,62 @@ class _FlashState extends ConsumerState<_Flashcards> {
                     ),
                     Text(v.example),
                   ] else
-                    const Text('Tap to reveal / පෙන්වීමට ඔබන්න'),
+                    Text(
+                      app.l.tr('පෙන්වීමට ඔබන්න', 'Tap to reveal', 'タップして表示'),
+                    ),
                 ],
               ),
             ),
           ),
         ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
           children: [
             FilledButton.tonal(
-              onPressed: () => _grade(app, v, 0),
-              child: const Text('Again / නැවත'),
+              onPressed: _grading || !_show ? null : () => _grade(app, v, 0),
+              child: Text(app.l.tr('නැවත', 'Again', 'もう一度')),
             ),
             FilledButton(
-              onPressed: () => _grade(app, v, 1),
-              child: const Text('Good / හොඳයි'),
+              onPressed: _grading || !_show ? null : () => _grade(app, v, 1),
+              child: Text(app.l.tr('හොඳයි', 'Good', '良い')),
             ),
             FilledButton.tonal(
-              onPressed: () => _grade(app, v, 2),
-              child: const Text('Easy / පහසුයි'),
+              onPressed: _grading || !_show ? null : () => _grade(app, v, 2),
+              child: Text(app.l.tr('පහසුයි', 'Easy', '簡単')),
             ),
           ],
         ),
+        if (!_show)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              app.l.tr(
+                'මුලින් කාඩ්පත ඔබා පිළිතුර බලන්න.',
+                'Tap the card to reveal the answer first.',
+                'まずカードをタップして答えを見てください。',
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ),
       ],
     );
   }
 
   Future<void> _grade(AppState app, Vocab v, int quality) async {
-    await _recordReview(app, 'vocab:${v.word}', 'vocab', v.level, quality);
+    if (_grading) return;
+    setState(() => _grading = true);
+    try {
+      await _recordReview(app, 'vocab:${v.word}', 'vocab', v.level, quality);
+    } catch (_) {
+      // Still advance; progress recording is best-effort offline.
+    }
+    if (!mounted) return;
     setState(() {
-      _index++;
+      _index = (_index + 1) % vocabData.length;
       _show = false;
+      _grading = false;
     });
   }
 }
@@ -447,6 +518,7 @@ class _QuizState extends ConsumerState<_Quiz> {
   late Vocab _q;
   late List<Vocab> _options;
   String? _feedback;
+  bool _answering = false;
   int _score = 0, _total = 0;
 
   @override
@@ -456,6 +528,7 @@ class _QuizState extends ConsumerState<_Quiz> {
   }
 
   void _next() {
+    if (vocabData.isEmpty) return;
     _q = vocabData[_rng.nextInt(vocabData.length)];
     final others = vocabData.where((v) => v.word != _q.word).toList()
       ..shuffle(_rng);
@@ -466,10 +539,11 @@ class _QuizState extends ConsumerState<_Quiz> {
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
+    if (vocabData.isEmpty) return _empty(context, app.l.t('noData'));
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text('Score / ලකුණු: $_score / $_total'),
+        Text('${app.l.tr('ලකුණු', 'Score', 'スコア')}: $_score / $_total'),
         const SizedBox(height: 12),
         Text(
           '「${_q.word}」(${_q.reading}) — meaning? / අර්ථය කුමක්ද?',
@@ -480,23 +554,28 @@ class _QuizState extends ConsumerState<_Quiz> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: OutlinedButton(
-              onPressed: _feedback != null
+              onPressed: _feedback != null || _answering
                   ? null
                   : () async {
                       final correct = o.word == _q.word;
-                      await _recordReview(
-                        app,
-                        'vocab:${_q.word}',
-                        'quiz',
-                        _q.level,
-                        correct ? 1 : 0,
-                      );
+                      setState(() => _answering = true);
+                      try {
+                        await _recordReview(
+                          app,
+                          'vocab:${_q.word}',
+                          'quiz',
+                          _q.level,
+                          correct ? 1 : 0,
+                        );
+                      } catch (_) {}
+                      if (!mounted) return;
                       setState(() {
+                        _answering = false;
                         _total++;
                         if (correct) _score++;
                         _feedback = correct
-                            ? 'Correct! / නිවැරදියි! ${_q.example}'
-                            : 'Answer: ${_q.si} · ${_q.en}. ${_q.example}';
+                            ? '${app.l.tr('නිවැරදියි!', 'Correct!', '正解！')} ${_q.example}'
+                            : '${app.l.tr('පිළිතුර', 'Answer', '答え')}: ${_q.si} · ${_q.en}. ${_q.example}';
                       });
                     },
               child: Text('${o.si} · ${o.en}'),
@@ -511,7 +590,7 @@ class _QuizState extends ConsumerState<_Quiz> {
           ),
           FilledButton(
             onPressed: () => setState(_next),
-            child: const Text('Next / ඊළඟ'),
+            child: Text(app.l.tr('ඊළඟ', 'Next', '次へ')),
           ),
         ],
       ],
@@ -519,16 +598,31 @@ class _QuizState extends ConsumerState<_Quiz> {
   }
 }
 
-class _Progress extends ConsumerWidget {
+class _Progress extends ConsumerStatefulWidget {
   const _Progress();
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_Progress> createState() => _ProgressState();
+}
+
+class _ProgressState extends ConsumerState<_Progress> {
+  Future<List<Map<String, Object?>>>? _future;
+  int? _futureRevision;
+  List<Map<String, Object?>>? _lastData;
+  @override
+  Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
+    if (app.db == null) return _empty(context, app.l.t('noData'));
+    if (_future == null || _futureRevision != app.revision) {
+      _futureRevision = app.revision;
+      _future = app.db!.list('study_progress', orderBy: 'next_review ASC');
+    }
     return FutureBuilder<List<Map<String, Object?>>>(
-      key: ValueKey(app.revision),
-      future: app.db!.list('study_progress', orderBy: 'next_review ASC'),
+      future: _future,
+      initialData: _lastData,
       builder: (context, snap) {
+        if (snap.hasData) _lastData = snap.data;
         if (!snap.hasData) {
+          if (snap.hasError) return _empty(context, app.l.t('noData'));
           return const Center(child: CircularProgressIndicator());
         }
         final rows = snap.data!;
@@ -548,9 +642,14 @@ class _Progress extends ConsumerWidget {
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            Text('Items studied / ඉගෙනගත් අයිතම: ${rows.length}'),
-            Text('Reviews due / අද පුනරීක්ෂණ: $due'),
-            Text('Correct: $correct · Wrong: $wrong'),
+            if (rows.isEmpty) Text(app.l.t('noData')),
+            Text(
+              '${app.l.tr('ඉගෙනගත් අයිතම', 'Items studied', '学習項目')}: ${rows.length}',
+            ),
+            Text('${app.l.tr('අද පුනරීක්ෂණ', 'Reviews due', '今日の復習')}: $due'),
+            Text(
+              '${app.l.tr('නිවැරදි', 'Correct', '正解')}: $correct · ${app.l.tr('වැරදි', 'Wrong', '不正解')}: $wrong',
+            ),
             const Divider(),
             for (final l in levels)
               Text(

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_state.dart';
+import '../core/l10n.dart';
 import '../core/games_logic.dart';
 import 'study_data.dart' show kanjiData, kanaChart;
 
@@ -44,7 +45,7 @@ class GamesScreen extends ConsumerWidget {
           ),
         ),
         SwitchListTile(
-          title: const Text('කම්පනය Vibration'),
+          title: Text(app.l.tr('කම්පනය', 'Vibration', 'バイブレーション')),
           value: app.settings['games_vibration'] != 'false',
           onChanged: (v) => app.setSetting('games_vibration', '$v'),
         ),
@@ -66,14 +67,28 @@ class GamesScreen extends ConsumerWidget {
                   context,
                   MaterialPageRoute(builder: (_) => g.$3),
                 ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(g.$1, style: const TextStyle(fontSize: 32)),
-                    Text(g.$2, textAlign: TextAlign.center),
-                    if (best != null)
-                      Text('Best: $best', style: const TextStyle(fontSize: 11)),
-                  ],
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(g.$1, style: const TextStyle(fontSize: 28)),
+                      Flexible(
+                        child: Text(
+                          g.$2,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                      if (best != null)
+                        Text(
+                          'Best: $best',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             );
@@ -89,6 +104,11 @@ class GamesScreen extends ConsumerWidget {
   }
 }
 
+/// Last time each game counted as "played" in this session. Games that
+/// report a score on every move/answer (2048, quizzes) must not inflate
+/// the played counter, streak or study_progress with every tap.
+final _lastCountedPlay = <String, DateTime>{};
+
 Future<void> recordScore(
   AppState app,
   String game,
@@ -97,6 +117,12 @@ Future<void> recordScore(
 }) async {
   final best = int.tryParse(app.settings['game_best_$game'] ?? '') ?? 0;
   if (score > best) await app.setSetting('game_best_$game', '$score');
+  final now = DateTime.now();
+  final last = _lastCountedPlay[game];
+  if (last != null && now.difference(last) < const Duration(minutes: 2)) {
+    return; // best already saved; do not count this as another play
+  }
+  _lastCountedPlay[game] = now;
   final today = DateTime.now();
   final todayKey = '${today.year}-${today.month}-${today.day}';
   if (app.settings['games_last_day'] != todayKey) {
@@ -118,7 +144,7 @@ Future<void> recordScore(
     HapticFeedback.lightImpact();
   }
   if (study) {
-    await app.db!.insert('study_progress', {
+    await app.db?.insert('study_progress', {
       'item_key': 'game:$game:${today.millisecondsSinceEpoch}',
       'item_type': 'game',
       'level': game,
@@ -142,7 +168,11 @@ class _GameScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(title)),
-      body: Padding(padding: const EdgeInsets.all(12), child: child),
+      // Scrollable so board + controls never overflow on small screens.
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(12),
+        child: child,
+      ),
     );
   }
 }
@@ -157,6 +187,19 @@ class Game2048 extends ConsumerStatefulWidget {
 class _Game2048State extends ConsumerState<Game2048> {
   List<List<int>> _board = List.generate(4, (_) => List.filled(4, 0));
   int _score = 0;
+  bool _recorded = false;
+
+  bool get _gameOver {
+    for (var r = 0; r < 4; r++) {
+      for (var c = 0; c < 4; c++) {
+        if (_board[r][c] == 0) return false;
+        if (c < 3 && _board[r][c] == _board[r][c + 1]) return false;
+        if (r < 3 && _board[r][c] == _board[r + 1][c]) return false;
+      }
+    }
+    return true;
+  }
+
   final _rng = math.Random();
 
   @override
@@ -186,7 +229,10 @@ class _Game2048State extends ConsumerState<Game2048> {
       _score += gain;
       _spawn();
     });
-    recordScore(ref.read(appStateProvider), '2048', _score);
+    if (_gameOver && !_recorded) {
+      _recorded = true;
+      recordScore(ref.read(appStateProvider), '2048', _score);
+    }
   }
 
   @override
@@ -257,6 +303,7 @@ class _Game2048State extends ConsumerState<Game2048> {
             onPressed: () => setState(() {
               _board = List.generate(4, (_) => List.filled(4, 0));
               _score = 0;
+              _recorded = false;
               _spawn();
               _spawn();
             }),
@@ -312,10 +359,28 @@ class _SnakeState extends ConsumerState<SnakeGame> {
     setState(() {
       _snake = [head, ..._snake];
       if (head == _food) {
-        _food = (_rng.nextInt(_n), _rng.nextInt(_n));
+        do {
+          _food = (_rng.nextInt(_n), _rng.nextInt(_n));
+        } while (_snake.contains(_food));
       } else {
         _snake.removeLast();
       }
+    });
+  }
+
+  void _setDir((int, int) dir) {
+    // Reversing straight into the neck is an instant unfair death.
+    if (_snake.length > 1 && dir == (-_dir.$1, -_dir.$2)) return;
+    _dir = dir;
+  }
+
+  void _restart() {
+    setState(() {
+      _snake = [(8, 8), (8, 7), (8, 6)];
+      _food = (4, 4);
+      _dir = (0, 1);
+      _paused = false;
+      _over = false;
     });
   }
 
@@ -352,23 +417,23 @@ class _SnakeState extends ConsumerState<SnakeGame> {
             children: [
               IconButton(
                 icon: const Icon(Icons.arrow_back),
-                onPressed: () => _dir = (0, -1),
+                onPressed: () => _setDir((0, -1)),
               ),
               Column(
                 children: [
                   IconButton(
                     icon: const Icon(Icons.arrow_upward),
-                    onPressed: () => _dir = (-1, 0),
+                    onPressed: () => _setDir((-1, 0)),
                   ),
                   IconButton(
                     icon: const Icon(Icons.arrow_downward),
-                    onPressed: () => _dir = (1, 0),
+                    onPressed: () => _setDir((1, 0)),
                   ),
                 ],
               ),
               IconButton(
                 icon: const Icon(Icons.arrow_forward),
-                onPressed: () => _dir = (0, 1),
+                onPressed: () => _setDir((0, 1)),
               ),
               IconButton(
                 icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
@@ -376,6 +441,14 @@ class _SnakeState extends ConsumerState<SnakeGame> {
               ),
             ],
           ),
+          if (_over)
+            FilledButton.icon(
+              icon: const Icon(Icons.restart_alt),
+              label: Text(
+                L10n(ref.read(appStateProvider).language).t('restart'),
+              ),
+              onPressed: _restart,
+            ),
         ],
       ),
     );
@@ -419,7 +492,7 @@ class _MemoryState extends ConsumerState<MemoryGame> {
           recordScore(
             ref.read(appStateProvider),
             'Memory Match (kana)',
-            100 - _moves,
+            math.max(10, 100 - _moves),
             study: true,
           );
         }
@@ -436,6 +509,8 @@ class _MemoryState extends ConsumerState<MemoryGame> {
     return _GameScaffold(
       title: 'Memory Match · moves $_moves',
       child: GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: 4,
           mainAxisSpacing: 8,
@@ -476,6 +551,7 @@ class _SudokuState extends ConsumerState<SudokuGame> {
   late List<List<int>> _solution;
   late List<List<int>> _grid;
   (int, int)? _selected;
+  bool _recorded = false;
 
   @override
   void initState() {
@@ -491,6 +567,7 @@ class _SudokuState extends ConsumerState<SudokuGame> {
       for (final row in puzzle) [...row],
     ];
     _selected = null;
+    _recorded = false;
   }
 
   @override
@@ -569,7 +646,8 @@ class _SudokuState extends ConsumerState<SudokuGame> {
                   onPressed: () {
                     if (_selected == null) return;
                     setState(() => _grid[_selected!.$1][_selected!.$2] = n);
-                    if (sudokuSolved(_grid)) {
+                    if (sudokuSolved(_grid) && !_recorded) {
+                      _recorded = true;
                       recordScore(ref.read(appStateProvider), 'Sudoku', 100);
                     }
                   },
@@ -648,9 +726,12 @@ class _MinesweeperState extends ConsumerState<MinesweeperGame> {
                     : '${_game.adjacent(r, c)}';
                 return InkWell(
                   onTap: () {
+                    if (_game.exploded || _game.won) return;
                     setState(() {
                       if (_flagMode) {
-                        _game.flagged[r][c] = !_game.flagged[r][c];
+                        if (!_game.revealed[r][c]) {
+                          _game.flagged[r][c] = !_game.flagged[r][c];
+                        }
                       } else {
                         _game.reveal(r, c);
                         if (_game.won) {
@@ -798,22 +879,26 @@ class _KanjiQuizState extends ConsumerState<KanjiQuizGame> {
           for (final option in _options)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
-              child: OutlinedButton(
-                onPressed: () {
-                  setState(() {
-                    _round++;
-                    if (option == _answer) _score++;
-                    _next();
-                  });
-                  recordScore(
-                    ref.read(appStateProvider),
-                    'Kanji Quiz',
-                    _score * 10,
-                    study: true,
-                  );
-                },
-                child: Text(
-                  '${kanjiData[option].si} · ${kanjiData[option].en}',
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: () {
+                    setState(() {
+                      _round++;
+                      if (option == _answer) _score++;
+                      _next();
+                    });
+                    recordScore(
+                      ref.read(appStateProvider),
+                      'Kanji Quiz',
+                      _score * 10,
+                      study: true,
+                    );
+                  },
+                  child: Text(
+                    '${kanjiData[option].si} · ${kanjiData[option].en}',
+                    textAlign: TextAlign.center,
+                  ),
                 ),
               ),
             ),
@@ -836,6 +921,7 @@ class _KanaTypingState extends ConsumerState<KanaTypingGame> {
   int _score = 0;
   late int _index;
   DateTime _started = DateTime.now();
+  String? _feedback;
 
   @override
   void initState() {
@@ -863,9 +949,11 @@ class _KanaTypingState extends ConsumerState<KanaTypingGame> {
             autofocus: true,
             decoration: const InputDecoration(border: OutlineInputBorder()),
             onSubmitted: (value) {
+              final l = L10n(ref.read(appStateProvider).language);
               if (value.trim().toLowerCase() == kana.romaji.toLowerCase()) {
                 setState(() {
                   _score++;
+                  _feedback = '✅ ${kana.hiragana} = ${kana.romaji}';
                   _index = _rng.nextInt(kanaChart.length);
                 });
                 recordScore(
@@ -874,14 +962,22 @@ class _KanaTypingState extends ConsumerState<KanaTypingGame> {
                   _score * 10,
                   study: true,
                 );
+              } else {
+                setState(
+                  () => _feedback =
+                      '❌ ${l.tr('හරි පිළිතුර', 'Correct answer', '正解')}: '
+                      '${kana.romaji}',
+                );
               }
               _input.clear();
             },
           ),
+          if (_feedback != null) Text(_feedback!),
           Text('වේලාව: ${DateTime.now().difference(_started).inSeconds}s'),
           TextButton(
             onPressed: () => setState(() {
               _score = 0;
+              _feedback = null;
               _started = DateTime.now();
             }),
             child: const Text('නැවත Restart'),
@@ -904,6 +1000,8 @@ class _MastermindState extends ConsumerState<MastermindGame> {
   late List<int> _secret;
   final _input = TextEditingController();
   final _history = <String>[];
+  String? _error;
+  bool _won = false;
 
   @override
   void initState() {
@@ -930,18 +1028,31 @@ class _MastermindState extends ConsumerState<MastermindGame> {
             maxLength: 4,
             decoration: const InputDecoration(border: OutlineInputBorder()),
             onSubmitted: (value) {
+              if (_won) return;
               final guess = value
+                  .trim()
                   .split('')
                   .map(int.tryParse)
                   .whereType<int>()
                   .toList();
-              if (guess.length != 4) return;
+              if (guess.length != 4 || value.trim().length != 4) {
+                setState(
+                  () => _error = L10n(ref.read(appStateProvider).language).tr(
+                    'ඉලක්කම් 4ක් ඇතුළත් කරන්න.',
+                    'Enter exactly 4 digits.',
+                    '数字を4つ入力してください。',
+                  ),
+                );
+                return;
+              }
+              _error = null;
               final (exact, misplaced) = mastermindScore(_secret, guess);
               setState(() {
                 _history.insert(0, '$value → ${'●' * exact}${'○' * misplaced}');
               });
               _input.clear();
               if (exact == 4) {
+                setState(() => _won = true);
                 recordScore(
                   ref.read(appStateProvider),
                   'Number Mastermind',
@@ -950,15 +1061,18 @@ class _MastermindState extends ConsumerState<MastermindGame> {
               }
             },
           ),
-          Expanded(
-            child: ListView(
-              children: [for (final h in _history) ListTile(title: Text(h))],
+          if (_error != null)
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
-          ),
+          for (final h in _history) ListTile(title: Text(h)),
           TextButton(
             onPressed: () => setState(() {
               _secret = List.generate(4, (_) => _rng.nextInt(10));
               _history.clear();
+              _error = null;
+              _won = false;
             }),
             child: const Text('නව ක්‍රීඩාව New game'),
           ),

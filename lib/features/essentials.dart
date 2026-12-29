@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_state.dart';
+import '../core/l10n.dart';
 import '../core/notifications.dart';
 import 'generic_module.dart' show confirmDialog;
 
@@ -14,42 +15,76 @@ class TrashScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final app = ref.watch(appStateProvider);
+    final l = app.l;
     final items = app.trashItems;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('කුණු බඳුන Trash (දින 30)'),
+        title: Text(l.tr('කුණු බඳුන (දින 30)', 'Trash (30 days)', 'ゴミ箱（30日）')),
         actions: [
           IconButton(
             icon: const Icon(Icons.delete_forever),
-            tooltip: 'Empty trash',
-            onPressed: () async {
-              if (await confirmDialog(
-                context,
-                'කුණු බඳුන හිස් කරන්නද?',
-                'මෙය ආපසු ගත නොහැක.',
-              )) {
-                await app.emptyTrash();
-              }
-            },
+            tooltip: l.tr('කුණු බඳුන හිස් කරන්න', 'Empty trash', 'ゴミ箱を空にする'),
+            onPressed: items.isEmpty
+                ? null
+                : () async {
+                    if (await confirmDialog(
+                      context,
+                      l.tr(
+                        'කුණු බඳුන හිස් කරන්නද?',
+                        'Empty the trash?',
+                        'ゴミ箱を空にしますか？',
+                      ),
+                      l.tr(
+                        'මෙය ආපසු ගත නොහැක.',
+                        'This cannot be undone.',
+                        '元に戻せません。',
+                      ),
+                    )) {
+                      await app.emptyTrash();
+                    }
+                  },
           ),
         ],
       ),
       body: items.isEmpty
-          ? const Center(child: Text('කුණු බඳුන හිස්ය. Trash is empty.'))
+          ? Center(
+              child: Text(
+                l.tr('කුණු බඳුන හිස්ය.', 'Trash is empty.', 'ゴミ箱は空です。'),
+              ),
+            )
           : ListView.builder(
               itemCount: items.length,
               itemBuilder: (context, i) {
                 final item = items[i];
-                final row = (item['row'] as Map).cast<String, Object?>();
+                final rawRow = item['row'];
+                final row = rawRow is Map
+                    ? rawRow.cast<String, Object?>()
+                    : const <String, Object?>{};
                 return ListTile(
                   leading: const Icon(Icons.delete_outline),
-                  title: Text('${row['title'] ?? item['table']}'),
-                  subtitle: Text(
-                    '${item['table']} · මැකුවේ ${item['deleted_at']}',
+                  title: Text(
+                    '${row['title'] ?? item['table']}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  trailing: FilledButton.tonal(
-                    onPressed: () => app.restoreFromTrash(i),
-                    child: const Text('ආපසු ගන්න Restore'),
+                  subtitle: Text(
+                    '${item['table']} · '
+                    '${l.tr('මැකුවේ', 'Deleted', '削除')} ${item['deleted_at']}',
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.restore_from_trash),
+                    tooltip: l.t('restore'),
+                    onPressed: () async {
+                      try {
+                        await app.restoreFromTrash(i);
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('${l.t('error')}: $e')),
+                          );
+                        }
+                      }
+                    },
                   ),
                 );
               },
@@ -72,14 +107,19 @@ class _WizardState extends ConsumerState<ReliabilityWizard> {
     try {
       await _channel.invokeMethod('openSettings', {'action': action});
     } catch (e) {
-      setState(() => _status = 'Settings ඇරිය නොහැක: $e');
+      if (mounted) setState(() => _status = 'Settings ඇරිය නොහැක: $e');
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l = L10n(ref.watch(appStateProvider.select((a) => a.language)));
     return Scaffold(
-      appBar: AppBar(title: const Text('එලාම් විශ්වාසනීයත්වය Reliability')),
+      appBar: AppBar(
+        title: Text(
+          l.tr('එලාම් විශ්වාසනීයත්වය', 'Alarm reliability', 'アラームの信頼性'),
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(12),
         children: [
@@ -98,11 +138,13 @@ class _WizardState extends ConsumerState<ReliabilityWizard> {
             trailing: FilledButton(
               onPressed: () async {
                 final ok = await NotificationService.requestPermission();
-                setState(
-                  () => _status = ok ? '✅ අවසරය ලැබුණා' : '⚠️ අවසරය නැත',
-                );
+                if (mounted) {
+                  setState(
+                    () => _status = ok ? '✅ අවසරය ලැබුණා' : '⚠️ අවසරය නැත',
+                  );
+                }
               },
-              child: const Text('ඉල්ලන්න'),
+              child: Text(l.tr('ඉල්ලන්න', 'Request', 'リクエスト')),
             ),
           ),
           ListTile(
@@ -143,16 +185,19 @@ class _WizardState extends ConsumerState<ReliabilityWizard> {
                   when: DateTime.now().add(const Duration(seconds: 10)),
                   snoozeMinutes: 5,
                 );
-                setState(
-                  () => _status = mode == null
-                      ? '❌ සැකසීමට නොහැකි විය'
-                      : '✅ සකසා ඇත ($mode) — තත්පර 10ක් රැඳෙන්න',
-                );
+                if (mounted) {
+                  setState(
+                    () => _status = mode == null
+                        ? '❌ සැකසීමට නොහැකි විය'
+                        : '✅ සකසා ඇත ($mode) — තත්පර 10ක් රැඳෙන්න',
+                  );
+                }
               },
               child: const Text('Test'),
             ),
           ),
-          if (_status.isNotEmpty) Text(_status),
+          if (_status.isNotEmpty)
+            Padding(padding: const EdgeInsets.all(12), child: Text(_status)),
         ],
       ),
     );

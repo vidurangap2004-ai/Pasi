@@ -18,10 +18,12 @@ class AppState extends ChangeNotifier {
   String get language => settings['language'] ?? 'si';
   String get currency => settings['currency'] ?? 'JPY';
   String get profileName => settings['profile_name'] ?? 'Viduranga';
+  // Dark is the default look for new users; a saved choice (including
+  // 'system') is always respected.
   ThemeMode get themeMode => switch (settings['theme']) {
     'light' => ThemeMode.light,
-    'dark' => ThemeMode.dark,
-    _ => ThemeMode.system,
+    'system' => ThemeMode.system,
+    _ => ThemeMode.dark,
   };
 
   Future<void> init() async {
@@ -38,8 +40,18 @@ class AppState extends ChangeNotifier {
         await db!.setSetting('currency', 'JPY');
         settings['currency'] = 'JPY';
       }
+      if (!settings.containsKey('theme')) {
+        // Persist the dark default so Settings shows the real choice.
+        await db!.setSetting('theme', 'dark');
+        settings['theme'] = 'dark';
+      }
     } catch (e) {
       error = '$e';
+      // Keep usable in-memory defaults even when the DB failed to open,
+      // so screens never see a half-initialised state.
+      settings.putIfAbsent('language', () => 'si');
+      settings.putIfAbsent('currency', () => 'JPY');
+      settings.putIfAbsent('theme', () => 'dark');
     }
     ready = true;
     notifyListeners();
@@ -53,7 +65,13 @@ class AppState extends ChangeNotifier {
     final changed = settings[key] != value;
     settings[key] = value;
     if (notify && changed) bump(); // update UI instantly, persist after
-    await db?.setSetting(key, value);
+    try {
+      await db?.setSetting(key, value);
+    } catch (e) {
+      // Persistence failure must not crash callers (often button handlers);
+      // the in-memory value still applies for this session.
+      error = '$e';
+    }
   }
 
   // ---- Trash / recycle bin (30 days) ----
@@ -75,6 +93,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> deleteWithTrash(String table, Map<String, Object?> row) async {
+    final database = db;
+    final id = (row['id'] as num?)?.toInt();
+    if (database == null || id == null) return; // DB failed: never crash
     final items = trashItems
       ..add({
         'table': table,
@@ -82,18 +103,24 @@ class AppState extends ChangeNotifier {
         'deleted_at': DateTime.now().toIso8601String(),
       });
     await setSetting('trash_items', jsonEncode(items));
-    await db!.delete(table, row['id'] as int);
+    await database.delete(table, id);
     bump();
   }
 
   Future<void> restoreFromTrash(int index) async {
+    final database = db;
+    if (database == null) return; // keep the item in trash, do not lose it
     final items = trashItems;
     if (index < 0 || index >= items.length) return;
-    final item = items.removeAt(index);
-    final row = Map<String, Object?>.from(
-      (item['row'] as Map).cast<String, Object?>(),
-    )..remove('id');
-    await db!.insert('${item['table']}', row);
+    final item = items[index];
+    final rawRow = item['row'];
+    if (rawRow is! Map) return;
+    final row = Map<String, Object?>.from(rawRow.cast<String, Object?>())
+      ..remove('id');
+    // Insert first; only drop from trash once the row is safely back, so a
+    // failed insert (e.g. unknown table) never loses the deleted item.
+    await database.insert('${item['table']}', row);
+    items.removeAt(index);
     await setSetting('trash_items', jsonEncode(items));
     bump();
   }

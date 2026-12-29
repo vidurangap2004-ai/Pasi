@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -40,9 +41,17 @@ const miraStickers = <Sticker>[
 List<Sticker> suggestStickers(String text) {
   final lower = text.toLowerCase();
   if (lower.trim().isEmpty) return const [];
-  return miraStickers
-      .where((s) => s.keywords.any((k) => lower.contains(k.toLowerCase())))
-      .toList();
+  bool matches(String keyword) {
+    final k = keyword.toLowerCase();
+    // Short ASCII keywords ('ok', 'hi') must match whole words, otherwise
+    // they fire inside unrelated words like "book" or "this".
+    if (RegExp(r'^[a-z]+$').hasMatch(k)) {
+      return RegExp('\\b${RegExp.escape(k)}\\b').hasMatch(lower);
+    }
+    return lower.contains(k);
+  }
+
+  return miraStickers.where((s) => s.keywords.any(matches)).toList();
 }
 
 List<Sticker> searchStickers(String query) {
@@ -60,8 +69,24 @@ List<Sticker> searchStickers(String query) {
 /// Message encoding: [sticker:hello] renders locally on both sides.
 String stickerMessage(String id) => '[sticker:$id]';
 String? parseStickerMessage(String text) {
-  final match = RegExp(r'^\[sticker:(\w+)\]$').firstMatch(text.trim());
-  return match?.group(1);
+  // Also accepts custom stickers: [sticker:custom:/path/to/file.webp]
+  final match = RegExp(r'^\[sticker:(.+)\]$').firstMatch(text.trim());
+  final id = match?.group(1)?.trim();
+  return (id == null || id.isEmpty) ? null : id;
+}
+
+/// Settings lists are stored as JSON so paths containing commas survive;
+/// the old comma-joined format is still read for backward compatibility.
+List<String> _parseStoredList(String? raw) {
+  if (raw == null || raw.isEmpty) return [];
+  if (raw.startsWith('[')) {
+    try {
+      return (jsonDecode(raw) as List).map((e) => '$e').toList();
+    } catch (_) {
+      return [];
+    }
+  }
+  return raw.split(',').where((e) => e.isNotEmpty).toList();
 }
 
 class StickerImage extends StatelessWidget {
@@ -101,131 +126,166 @@ class _StickerPickerState extends ConsumerState<StickerPicker> {
   String _query = '';
 
   Future<void> _pick(AppState app, String id) async {
-    final recent =
-        (app.settings['sticker_recent'] ?? '')
-            .split(',')
-            .where((e) => e.isNotEmpty && e != id)
-            .toList()
-          ..insert(0, id);
-    await app.setSetting('sticker_recent', recent.take(8).join(','));
+    final recent = _parseStoredList(app.settings['sticker_recent'])
+      ..removeWhere((e) => e == id)
+      ..insert(0, id);
+    try {
+      await app.setSetting(
+        'sticker_recent',
+        jsonEncode(recent.take(8).toList()),
+      );
+    } catch (_) {
+      // Recent-list persistence must never block sending the sticker.
+    }
     widget.onPick(id);
     if (mounted) Navigator.pop(context);
   }
 
   Future<void> _customSticker(AppState app) async {
-    final file = await FilePicker.pickFile(type: FileType.image);
-    if (file?.path == null) return;
-    final dir = await getApplicationDocumentsDirectory();
-    final dest =
-        '${dir.path}/sticker_${DateTime.now().millisecondsSinceEpoch}.webp';
-    await File(file!.path!).copy(dest);
-    final customs =
-        (app.settings['sticker_custom'] ?? '')
-            .split(',')
-            .where((e) => e.isNotEmpty)
-            .toList()
-          ..add(dest);
-    await app.setSetting('sticker_custom', customs.join(','));
-    setState(() {});
+    try {
+      final file = await FilePicker.pickFile(type: FileType.image);
+      final path = file?.path;
+      if (path == null) return;
+      final dir = await getApplicationDocumentsDirectory();
+      final ext = path.contains('.')
+          ? path.split('.').last.toLowerCase()
+          : 'img';
+      final safeExt = RegExp(r'^[a-z0-9]{2,5}$').hasMatch(ext) ? ext : 'img';
+      final dest =
+          '${dir.path}/sticker_${DateTime.now().millisecondsSinceEpoch}.$safeExt';
+      await File(path).copy(dest);
+      final customs = _parseStoredList(app.settings['sticker_custom'])
+        ..add(dest);
+      await app.setSetting('sticker_custom', jsonEncode(customs));
+      if (mounted) setState(() {});
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('${app.l.t('error')}: $e')));
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
-    final recent = (app.settings['sticker_recent'] ?? '')
-        .split(',')
-        .where((e) => e.isNotEmpty)
-        .toList();
-    final favorites = (app.settings['sticker_favorites'] ?? '')
-        .split(',')
-        .where((e) => e.isNotEmpty)
+    final l = app.l;
+    final recent = _parseStoredList(app.settings['sticker_recent']);
+    final favorites = _parseStoredList(app.settings['sticker_favorites'])
         .toSet();
-    final customs = (app.settings['sticker_custom'] ?? '')
-        .split(',')
-        .where((e) => e.isNotEmpty)
-        .toList();
+    // Custom stickers only show unfiltered (they have no keywords).
+    final customs = _query.trim().isEmpty
+        ? _parseStoredList(app.settings['sticker_custom'])
+        : const <String>[];
     final results = searchStickers(_query);
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              decoration: const InputDecoration(
-                hintText: 'ස්තූතියි / thank you / ありがとう…',
-                prefixIcon: Icon(Icons.search),
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (v) => setState(() => _query = v),
-            ),
-            if (recent.isNotEmpty && _query.isEmpty) ...[
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: Text('මෑත Recent'),
-              ),
-              SizedBox(
-                height: 72,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: [
-                    for (final id in recent)
-                      InkWell(
-                        onTap: () => _pick(app, id),
-                        child: StickerImage(id: id, size: 68),
-                      ),
-                  ],
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+        ),
+        child: Padding(
+          // Keep the search field above the keyboard.
+          padding: EdgeInsets.fromLTRB(
+            12,
+            12,
+            12,
+            12 + MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                decoration: const InputDecoration(
+                  hintText: 'ස්තූතියි / thank you / ありがとう…',
+                  prefixIcon: Icon(Icons.search),
+                  border: OutlineInputBorder(),
                 ),
+                onChanged: (v) => setState(() => _query = v),
+              ),
+              if (recent.isNotEmpty && _query.isEmpty) ...[
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(l.tr('මෑත', 'Recent', '最近')),
+                ),
+                SizedBox(
+                  height: 72,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      for (final id in recent)
+                        InkWell(
+                          onTap: () => _pick(app, id),
+                          child: StickerImage(id: id, size: 68),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              Flexible(
+                child: GridView.builder(
+                  shrinkWrap: true,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 4,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                  ),
+                  itemCount: results.length + customs.length,
+                  itemBuilder: (context, i) {
+                    if (i >= results.length) {
+                      final path = customs[i - results.length];
+                      return InkWell(
+                        onTap: () => _pick(app, 'custom:$path'),
+                        child: StickerImage(id: 'custom:$path', size: 80),
+                      );
+                    }
+                    final sticker = results[i];
+                    return InkWell(
+                      onTap: () => _pick(app, sticker.id),
+                      onLongPress: () async {
+                        final next = {...favorites};
+                        next.contains(sticker.id)
+                            ? next.remove(sticker.id)
+                            : next.add(sticker.id);
+                        await app.setSetting(
+                          'sticker_favorites',
+                          jsonEncode(next.toList()),
+                        );
+                        if (mounted) setState(() {});
+                      },
+                      child: Stack(
+                        children: [
+                          StickerImage(id: sticker.id, size: 90),
+                          if (favorites.contains(sticker.id))
+                            const Positioned(
+                              right: 0,
+                              child: Icon(Icons.star, size: 16),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+              if (results.isEmpty && customs.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    l.tr('ස්ටිකර් නැත.', 'No stickers found.', 'ステッカーがありません。'),
+                  ),
+                ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.add_a_photo),
+                label: Text(
+                  l.tr(
+                    'මගේ photo එකෙන් sticker එකක්',
+                    'Sticker from my photo',
+                    '写真からステッカー',
+                  ),
+                ),
+                onPressed: () => _customSticker(app),
               ),
             ],
-            Flexible(
-              child: GridView.builder(
-                shrinkWrap: true,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 4,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                ),
-                itemCount: results.length + customs.length,
-                itemBuilder: (context, i) {
-                  if (i >= results.length) {
-                    final path = customs[i - results.length];
-                    return InkWell(
-                      onTap: () => _pick(app, 'custom:$path'),
-                      child: StickerImage(id: 'custom:$path', size: 80),
-                    );
-                  }
-                  final sticker = results[i];
-                  return InkWell(
-                    onTap: () => _pick(app, sticker.id),
-                    onLongPress: () async {
-                      final next = {...favorites};
-                      next.contains(sticker.id)
-                          ? next.remove(sticker.id)
-                          : next.add(sticker.id);
-                      await app.setSetting('sticker_favorites', next.join(','));
-                      setState(() {});
-                    },
-                    child: Stack(
-                      children: [
-                        StickerImage(id: sticker.id, size: 90),
-                        if (favorites.contains(sticker.id))
-                          const Positioned(
-                            right: 0,
-                            child: Icon(Icons.star, size: 16),
-                          ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.add_a_photo),
-              label: const Text('මගේ photo එකෙන් sticker එකක්'),
-              onPressed: () => _customSticker(app),
-            ),
-          ],
+          ),
         ),
       ),
     );

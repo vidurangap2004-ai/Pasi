@@ -11,6 +11,11 @@ import '../core/suggestions.dart';
 import 'clock_alarm.dart' show WorldClockCard;
 import 'generic_module.dart' show confirmDialog;
 
+// Same lime accent as the app theme (kept local: dashboard must not
+// import main.dart, which imports this file).
+const _lime = Color(0xFFB6F09C);
+const _onLime = Color(0xFF142B0E);
+
 const dashboardWidgets = [
   'backup',
   'worldclock',
@@ -26,12 +31,42 @@ const dashboardWidgets = [
   'habits',
 ];
 
-class DashboardScreen extends ConsumerWidget {
+class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key, required this.goTo});
   final void Function(int moduleIndex) goTo;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DashboardScreen> createState() => _DashboardState();
+}
+
+class _DashboardState extends ConsumerState<DashboardScreen> {
+  Future<Map<String, Object?>>? _future;
+  int _loadedRevision = -1;
+
+  Future<Map<String, Object?>> _load(AppState app) async {
+    final db = app.db;
+    if (db == null) return <String, Object?>{};
+    return {
+      'tasks': await db.list('tasks'),
+      'tx': await db.list('transactions'),
+      'shifts': await db.list('work_shifts', orderBy: 'start_at ASC'),
+      'docs': await db.list('documents', orderBy: 'expiry_date ASC'),
+      'progress': await db.list('study_progress'),
+      'habits': await db.list('habits'),
+      'wellness': await db.list('wellness_records'),
+      'budgets': await db.list('budgets'),
+      'bills': await db.list('bills'),
+      'routes': await db.list('transport_routes'),
+      'pantry': await db.list('pantry_items'),
+      'shopping': await db.list('shopping_items'),
+      'purchases': await db.list('purchases'),
+      'alarms': await db.list('alarms'),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    void goTo(int i) => widget.goTo(i);
     final app = ref.watch(appStateProvider);
     final db = app.db;
     final now = DateTime.now();
@@ -58,46 +93,51 @@ class DashboardScreen extends ConsumerWidget {
       ...dashboardWidgets.where((w) => !order.contains(w)),
     ];
 
+    // Cache the future and refresh only when data revision changes.
+    // Creating the future (or keying by revision) in build refetched all
+    // tables and reset the subtree on every rebuild/setting write.
+    if (_future == null || _loadedRevision != app.revision) {
+      _loadedRevision = app.revision;
+      _future = _load(app).timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => <String, Object?>{},
+      );
+    }
     return Scaffold(
       body: FutureBuilder<Map<String, Object?>>(
-        // No revision key: keying by revision recreated the whole subtree
-        // (incl. WeatherCard) on every setting change, causing an endless
-        // reload/spinner loop. Data refreshes on navigation instead.
-        future: () async {
-          if (db == null) return <String, Object?>{};
-          final tasks = await db.list('tasks');
-          final tx = await db.list('transactions');
-          final shifts = await db.list('work_shifts', orderBy: 'start_at ASC');
-          final docs = await db.list('documents', orderBy: 'expiry_date ASC');
-          final progress = await db.list('study_progress');
-          final habits = await db.list('habits');
-          final wellness = await db.list('wellness_records');
-          final budgets = await db.list('budgets');
-          final bills = await db.list('bills');
-          final routes = await db.list('transport_routes');
-          final pantry = await db.list('pantry_items');
-          final shopping = await db.list('shopping_items');
-          final purchases = await db.list('purchases');
-          final alarms = await db.list('alarms');
-          return {
-            'tasks': tasks,
-            'tx': tx,
-            'shifts': shifts,
-            'docs': docs,
-            'progress': progress,
-            'habits': habits,
-            'wellness': wellness,
-            'budgets': budgets,
-            'bills': bills,
-            'routes': routes,
-            'pantry': pantry,
-            'shopping': shopping,
-            'purchases': purchases,
-            'alarms': alarms,
-          };
-        }().timeout(const Duration(seconds: 5), onTimeout: () => <String, Object?>{}),
+        future: _future,
         builder: (context, snap) {
-          if (!snap.hasData && !snap.hasError) {
+          if (snap.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      app.l.tr(
+                        'දත්ත පූරණය කළ නොහැකි විය.',
+                        'Could not load your data.',
+                        'データを読み込めませんでした。',
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () => setState(() {
+                        _future = null;
+                        _loadedRevision = -1;
+                      }),
+                      child: Text(
+                        app.l.tr('නැවත උත්සාහ කරන්න', 'Retry', '再試行'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+          if (!snap.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
           final d = snap.data ?? <String, Object?>{};
@@ -154,19 +194,28 @@ class DashboardScreen extends ConsumerWidget {
                     last == null || DateTime.now().difference(last).inDays >= 7;
                 if (!overdue) return const SizedBox.shrink();
                 return Card(
+                  margin: const EdgeInsets.only(bottom: 12),
                   color: Theme.of(context).colorScheme.errorContainer,
                   child: ListTile(
                     leading: const Icon(Icons.backup),
-                    title: const Text('⚠️ Backup එකක් ගන්න — දත්ත ආරක්ෂාව #1'),
+                    title: Text(
+                      app.l.tr(
+                        '⚠️ Backup එකක් ගන්න — දත්ත ආරක්ෂාව #1',
+                        '⚠️ Take a backup — data safety first',
+                        '⚠️ バックアップを作成してください',
+                      ),
+                    ),
                     subtitle: Text(
                       last == null
-                          ? 'තවම backup එකක් නැත. Settings → Backup'
-                          : 'අන්තිම backup: ${last.toIso8601String().substring(0, 10)}',
+                          ? app.l.tr(
+                              'තවම backup එකක් නැත. සැකසුම් → Backup',
+                              'No backup yet. Settings → Backup',
+                              'まだバックアップがありません。設定 → バックアップ',
+                            )
+                          : '${app.l.tr('අන්තිම backup', 'Last backup', '前回のバックアップ')}: ${last.toIso8601String().substring(0, 10)}',
                     ),
-                    trailing: FilledButton(
-                      onPressed: () => goTo(15),
-                      child: const Text('Backup'),
-                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => goTo(15),
                   ),
                 );
               case 'worldclock':
@@ -178,11 +227,16 @@ class DashboardScreen extends ConsumerWidget {
                   children: [
                     const WorldClockCard(),
                     if (nextAlarms.isNotEmpty)
-                      ListTile(
-                        leading: const Icon(Icons.alarm),
-                        title: Text(
-                          'ඊළඟ එලාමය: ${nextAlarms.first['date']} '
-                          '${nextAlarms.first['title']}',
+                      Card(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        child: ListTile(
+                          leading: const Icon(Icons.alarm),
+                          title: Text(
+                            '${app.l.tr('ඊළඟ එලාමය', 'Next alarm', '次のアラーム')}: '
+                            '${nextAlarms.first['date']} ${nextAlarms.first['title'] ?? ''}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                   ],
@@ -196,24 +250,25 @@ class DashboardScreen extends ConsumerWidget {
                   budgets: rows('budgets'),
                   bills: rows('bills'),
                   pantry: rows('pantry'),
-                  shopping: rows('shopping')
-                      .cast<Map<String, Object?>>(),
-                  purchases: rows('purchases')
-                      .cast<Map<String, Object?>>(),
+                  shopping: rows('shopping').cast<Map<String, Object?>>(),
+                  purchases: rows('purchases').cast<Map<String, Object?>>(),
                   studyProgress: progress,
                   currency: app.currency,
                 ).where((x) => !dismissed.contains(x.id)).toList();
                 if (suggestions.isEmpty) return const SizedBox.shrink();
                 return Card(
-                  margin: const EdgeInsets.symmetric(vertical: 6),
+                  margin: const EdgeInsets.only(bottom: 12),
                   child: Padding(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(18),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          '💡 යෝජනා Suggestions',
-                          style: TextStyle(fontWeight: FontWeight.bold),
+                        Text(
+                          app.l.tr('💡 යෝජනා', '💡 Suggestions', '💡 提案'),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                         for (final sug in suggestions.take(4))
                           ListTile(
@@ -229,14 +284,14 @@ class DashboardScreen extends ConsumerWidget {
                               children: [
                                 IconButton(
                                   icon: const Icon(Icons.check),
-                                  tooltip: 'පිළිගන්න Accept',
+                                  tooltip: app.l.tr('පිළිගන්න', 'Accept', '承認'),
                                   onPressed: () async {
                                     final ok = await confirmDialog(
                                       context,
                                       sug.title,
                                       sug.body,
                                     );
-                                    if (!ok) return;
+                                    if (!ok || !context.mounted) return;
                                     if (sug.action.startsWith(
                                       'add_shopping:',
                                     )) {
@@ -261,7 +316,11 @@ class DashboardScreen extends ConsumerWidget {
                                 ),
                                 IconButton(
                                   icon: const Icon(Icons.close),
-                                  tooltip: 'ඉවත් කරන්න Dismiss',
+                                  tooltip: app.l.tr(
+                                    'ඉවත් කරන්න',
+                                    'Dismiss',
+                                    '閉じる',
+                                  ),
                                   onPressed: () async {
                                     final next = {...dismissed, sug.id};
                                     await app.setSetting(
@@ -296,18 +355,31 @@ class DashboardScreen extends ConsumerWidget {
                       : null,
                 );
                 return Card(
-                  margin: const EdgeInsets.symmetric(vertical: 6),
+                  margin: const EdgeInsets.only(bottom: 12),
                   child: Padding(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(18),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          '🧠 Smart අවබෝධය Smart insights (උපාංගය තුළම)',
-                          style: TextStyle(fontWeight: FontWeight.bold),
+                        Text(
+                          app.l.tr(
+                            '🧠 Smart අවබෝධය (උපාංගය තුළම)',
+                            '🧠 Smart insights (on-device)',
+                            '🧠 スマート分析（端末内）',
+                          ),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                         if (insights.isEmpty)
-                          const Text('දත්ත එකතු වන විට අවබෝධය මෙහි පෙන්වයි.'),
+                          Text(
+                            app.l.tr(
+                              'දත්ත එකතු වන විට අවබෝධය මෙහි පෙන්වයි.',
+                              'Insights will appear here as you add data.',
+                              'データを追加すると分析がここに表示されます。',
+                            ),
+                          ),
                         for (final i in insights.take(6))
                           Padding(
                             padding: const EdgeInsets.only(top: 6),
@@ -362,8 +434,8 @@ class DashboardScreen extends ConsumerWidget {
                   context,
                   Icons.school,
                   app.l.t('studyProgress'),
-                  'Reviews due / පුනරීක්ෂණ: $dueReviews · '
-                  'Items studied / ඉගෙනගත්: ${progress.length}',
+                  '${app.l.tr('පුනරීක්ෂණ', 'Reviews due', '復習')}: $dueReviews · '
+                  '${app.l.tr('ඉගෙනගත්', 'Items studied', '学習済み')}: ${progress.length}',
                   () => goTo(3),
                 );
               case 'documents':
@@ -386,7 +458,7 @@ class DashboardScreen extends ConsumerWidget {
                   context,
                   Icons.favorite,
                   app.l.t('habits'),
-                  '$habitsDone / ${habits.length} done / සම්පූර්ණයි',
+                  '$habitsDone / ${habits.length} ${app.l.tr('සම්පූර්ණයි', 'done', '完了')}',
                   () => goTo(8),
                 );
               default:
@@ -394,76 +466,428 @@ class DashboardScreen extends ConsumerWidget {
             }
           }
 
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-            children: [
-              Text(
-                '$greeting, ${app.profileName}!',
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${fmtDate(now)} · ${fmtTime(now)}',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  for (final (icon, label, idx) in [
-                    (Icons.event_note, app.l.t('planner'), 1),
-                    (Icons.account_balance_wallet, app.l.t('finance'), 2),
-                    (Icons.school, app.l.t('study'), 3),
-                    (Icons.grid_view, app.l.t('more'), -1),
-                  ])
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: FilledButton.tonal(
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 64),
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(18),
-                            ),
-                          ),
-                          onPressed: () => goTo(idx),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(icon),
-                              const SizedBox(height: 4),
-                              Text(
-                                label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                            ],
-                          ),
+          final visible = order
+              .where((w) => !hidden.contains(w))
+              .toList(growable: false);
+          // Lazy slivers: header paints first, widget cards (some run
+          // suggestion/insight logic) build only as they scroll in.
+          return CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      RepaintBoundary(
+                        child: _heroCard(
+                          context,
+                          app,
+                          greeting,
+                          now,
+                          month,
+                          () => goTo(2),
                         ),
                       ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  icon: const Icon(Icons.tune),
-                  label: Text(app.l.t('customize')),
-                  onPressed: () => _customize(context, app, order, hidden),
+                      const SizedBox(height: 14),
+                      IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: _statCard(
+                                context,
+                                Icons.today,
+                                '${todayTasks.length}',
+                                app.l.tr(
+                                  'අද කාර්යයන්',
+                                  'Tasks today',
+                                  '今日のタスク',
+                                ),
+                                () => goTo(1),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _statCard(
+                                context,
+                                Icons.school,
+                                '$dueReviews',
+                                app.l.tr('පුනරීක්ෂණ', 'Reviews due', '復習'),
+                                () => goTo(3),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _statCard(
+                                context,
+                                Icons.favorite,
+                                '$habitsDone/${habits.length}',
+                                app.l.t('habits'),
+                                () => goTo(8),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              for (final w in order)
-                if (!hidden.contains(w)) card(w),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 60,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                    children: [
+                      _actionChip(
+                        context,
+                        Icons.event_note,
+                        app.l.t('planner'),
+                        () => goTo(1),
+                      ),
+                      _actionChip(
+                        context,
+                        Icons.account_balance_wallet,
+                        app.l.t('finance'),
+                        () => goTo(2),
+                        accent: true,
+                      ),
+                      _actionChip(
+                        context,
+                        Icons.school,
+                        app.l.t('study'),
+                        () => goTo(3),
+                      ),
+                      _actionChip(
+                        context,
+                        Icons.grid_view,
+                        app.l.t('more'),
+                        () => goTo(-1),
+                      ),
+                      _actionChip(
+                        context,
+                        Icons.tune,
+                        app.l.t('customize'),
+                        () => _customize(context, app, order, hidden),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 18, 16, 110),
+                sliver: SliverList.builder(
+                  itemCount: visible.length,
+                  itemBuilder: (_, i) => card(visible[i]),
+                ),
+              ),
             ],
           );
         },
+      ),
+    );
+  }
+
+  /// Gradient hero: greeting, date pill, this month's balance with
+  /// income/expense pills. Tapping opens Finance.
+  Widget _heroCard(
+    BuildContext context,
+    AppState app,
+    String greeting,
+    DateTime now,
+    FinanceSummary month,
+    VoidCallback onTap,
+  ) {
+    Widget moneyPill(IconData icon, Color iconColor, String text) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: iconColor),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF16301A), Color(0xFF2F6B26), Color(0xFF4E9A3D)],
+            ),
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: Stack(
+              children: [
+                Positioned(
+                  right: -36,
+                  top: -48,
+                  child: Container(
+                    width: 150,
+                    height: 150,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.white.withValues(alpha: 0.07),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: 36,
+                  bottom: -72,
+                  child: Container(
+                    width: 130,
+                    height: 130,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: _lime.withValues(alpha: 0.16),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _lime.withValues(alpha: 0.22),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.calendar_today,
+                                  size: 13,
+                                  color: _lime,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '${fmtDate(now)} · ${fmtTime(now)}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Spacer(),
+                          const Icon(
+                            Icons.account_balance_wallet,
+                            color: _lime,
+                            size: 22,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        '$greeting, ${app.profileName}!',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.5,
+                          height: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        '${app.l.t('finance')} · ${app.l.t('thisMonth')} · '
+                        '${app.l.t('balance')}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.75),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          formatMoney(month.balance, app.currency),
+                          maxLines: 1,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 34,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: moneyPill(
+                              Icons.trending_up,
+                              _lime,
+                              '${app.l.t('income')} '
+                              '${formatMoney(month.income, app.currency)}',
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: moneyPill(
+                              Icons.trending_down,
+                              const Color(0xFFF0C987),
+                              '${app.l.t('expense')} '
+                              '${formatMoney(month.expense, app.currency)}',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _statCard(
+    BuildContext context,
+    IconData icon,
+    String value,
+    String label,
+    VoidCallback onTap,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: scheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(icon, size: 21, color: scheme.onPrimaryContainer),
+              ),
+              const SizedBox(height: 10),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.4,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  height: 1.3,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _actionChip(
+    BuildContext context,
+    IconData icon,
+    String label,
+    VoidCallback onTap, {
+    bool accent = false,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(right: 10),
+      child: Material(
+        color: accent ? _lime : Theme.of(context).cardColor,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: accent ? Colors.transparent : scheme.outlineVariant,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 18, color: accent ? _onLime : scheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    color: accent ? _onLime : scheme.onSurface,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -504,16 +928,83 @@ class DashboardScreen extends ConsumerWidget {
     String body,
     VoidCallback onTap,
   ) {
+    final scheme = Theme.of(context).colorScheme;
     return Card(
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      child: ListTile(
-        leading: Icon(icon),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-        subtitle: Text(body),
+      margin: const EdgeInsets.only(bottom: 12),
+      child: InkWell(
         onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: scheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Icon(icon, size: 24, color: scheme.onPrimaryContainer),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        height: 1.3,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      body,
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 14,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Icon(
+                  Icons.chevron_right,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
+
+  String _widgetLabel(AppState app, String key) => switch (key) {
+    'backup' => app.l.t('backup'),
+    'worldclock' => app.l.tr('ලෝක ඔරලෝසුව', 'World clock', '世界時計'),
+    'suggestions' => app.l.tr('යෝජනා', 'Suggestions', '提案'),
+    'smart' => app.l.tr('Smart අවබෝධය', 'Smart insights', 'スマート分析'),
+    'weather' => app.l.tr('කාලගුණය', 'Weather', '天気'),
+    'summary' => app.l.t('dailySummary'),
+    'today' => app.l.t('today'),
+    'finance' => app.l.t('finance'),
+    'shift' => app.l.t('nextShift'),
+    'study' => app.l.t('studyProgress'),
+    'documents' => app.l.t('expiringDocs'),
+    'habits' => app.l.t('habits'),
+    _ => key,
+  };
 
   Future<void> _customize(
     BuildContext context,
@@ -527,6 +1018,12 @@ class DashboardScreen extends ConsumerWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
+          insetPadding: EdgeInsets.fromLTRB(
+            16,
+            24,
+            16,
+            24 + MediaQuery.of(ctx).viewInsets.bottom,
+          ),
           title: Text(app.l.t('customize')),
           content: SingleChildScrollView(
             child: Column(
@@ -543,7 +1040,7 @@ class DashboardScreen extends ConsumerWidget {
                               : localHidden.add(localOrder[i]),
                         ),
                       ),
-                      Expanded(child: Text(localOrder[i])),
+                      Expanded(child: Text(_widgetLabel(app, localOrder[i]))),
                       IconButton(
                         icon: const Icon(Icons.arrow_upward),
                         onPressed: i == 0

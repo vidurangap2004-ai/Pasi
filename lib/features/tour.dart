@@ -44,18 +44,20 @@ class _MiraState extends ConsumerState<MiraMascot>
       _controller.repeat();
     }
     final primary = Theme.of(context).colorScheme.primary;
-    return SizedBox(
-      width: widget.size,
-      height: widget.size,
-      child: AnimatedBuilder(
-        animation: _controller,
-        builder: (context, _) {
-          final t = reduceMotion ? 0.25 : _controller.value;
-          return CustomPaint(
-            painter: _MiraPainter(t: t, primary: primary),
-            size: Size.square(widget.size),
-          );
-        },
+    return RepaintBoundary(
+      child: SizedBox(
+        width: widget.size,
+        height: widget.size,
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) {
+            final t = reduceMotion ? 0.25 : _controller.value;
+            return CustomPaint(
+              painter: _MiraPainter(t: t, primary: primary),
+              size: Size.square(widget.size),
+            );
+          },
+        ),
       ),
     );
   }
@@ -236,6 +238,7 @@ class TypewriterText extends StatefulWidget {
 
 class _TypewriterState extends State<TypewriterText> {
   int _shown = 0;
+  int _generation = 0;
   @override
   void initState() {
     super.initState();
@@ -247,15 +250,21 @@ class _TypewriterState extends State<TypewriterText> {
     super.didUpdateWidget(old);
     if (old.text != widget.text) {
       _shown = 0;
+      _generation++;
       _tick();
     }
   }
 
   Future<void> _tick() async {
-    while (mounted && _shown < widget.text.length) {
+    final generation = _generation;
+    while (mounted &&
+        generation == _generation &&
+        _shown < widget.text.length) {
       await Future<void>.delayed(const Duration(milliseconds: 24));
-      if (!mounted) return;
-      setState(() => _shown++);
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        if (_shown < widget.text.length) _shown++;
+      });
     }
   }
 
@@ -263,7 +272,9 @@ class _TypewriterState extends State<TypewriterText> {
   Widget build(BuildContext context) {
     final reduce = MediaQuery.disableAnimationsOf(context);
     return Text(
-      reduce ? widget.text : widget.text.substring(0, _shown),
+      reduce
+          ? widget.text
+          : widget.text.substring(0, _shown.clamp(0, widget.text.length)),
       style: widget.style,
       textAlign: TextAlign.center,
     );
@@ -295,99 +306,78 @@ class LanguageSwitcher extends ConsumerWidget {
         const ButtonSegment(value: 'en', label: Text('EN')),
         ButtonSegment(value: 'ja', label: Text(compact ? '日本' : '日本語')),
       ],
-      selected: {app.language},
+      selected: {
+        ['si', 'en', 'ja'].contains(app.language) ? app.language : 'si',
+      },
       onSelectionChanged: (selection) =>
           app.setSetting('language', selection.first),
     );
   }
 }
 
-const _tourSteps = <Map<String, (String, String)>>[
-  {
-    'si': (
-      'ආයුබෝවන්! මම Mira 🌸',
-      'MyLife OS වෙත සාදරයෙන් පිළිගනිමු. එක ඇප් එකකින් ඔබේ මුළු ජීවිතයම කළමනාකරණය කරමු!',
-    ),
-    'en': (
-      'Hello! I am Mira 🌸',
-      'Welcome to MyLife OS. Manage your whole life in one app!',
-    ),
-    'ja': ('こんにちは！ミラです 🌸', 'MyLife OSへようこそ。ひとつのアプリで生活すべてを管理しましょう！'),
-  },
-  {
-    'si': (
-      'මුල් පිටුව Dashboard',
-      'ලෝක ඔරලෝසුව, කාලගුණය, අද කාර්යයන්, මුදල් සහ මගේ යෝජනා මෙහි පෙනේ.',
-    ),
-    'en': (
-      'Dashboard',
-      'World clock, weather, today\'s tasks, money and my suggestions live here.',
-    ),
-    'ja': ('ダッシュボード', '世界時計、天気、今日のタスク、お金、私の提案がここにあります。'),
-  },
-  {
-    'si': (
-      'සැලසුම්කරු සහ එලාම්',
-      'කාර්යයන්, මතක් කිරීම්, ලෝක ඔරලෝසුව සහ ශබ්දය තෝරන්න පුළුවන් එලාම් එක.',
-    ),
-    'en': (
-      'Planner & Alarm',
-      'Tasks, reminders, world clock and an alarm with your choice of sound.',
-    ),
-    'ja': ('プランナーとアラーム', 'タスク、リマインダー、世界時計、音を選べるアラーム。'),
-  },
-  {
-    'si': (
-      'මුදල් කළමනාකරු',
-      'ආදායම්/වියදම්, අයවැය, ඉතිරි මුදල, මාසික PDF වාර්තාව — සියල්ල නොමිලේ, දුරකථනය තුළ.',
-    ),
-    'en': (
-      'Money Manager',
-      'Income/expenses, budgets, remaining amounts and a monthly PDF report — free, on-device.',
-    ),
-    'ja': ('お金マネージャー', '収入・支出、予算、残り金額、月次PDFレポート。無料で端末内保存。'),
-  },
-  {
-    'si': (
-      'ජපන් අධ්‍යාපනය',
-      'ශබ්දකෝෂය, flashcards, අකුරු ලිවීමේ පුහුණුව සහ උච්චාරණය.',
-    ),
-    'en': (
-      'Japanese Study',
-      'Dictionary, flashcards, stroke-order writing practice and pronunciation.',
-    ),
-    'ja': ('日本語学習', '辞書、フラッシュカード、書き順練習、発音。'),
-  },
-  {
-    'si': (
-      'ප්‍රවාහනය සහ සිතියම',
-      'සජීවී දුම්රිය තොරතුරු, සිතියම සහ ඔබ ඉන්න තැන.',
-    ),
-    'en': ('Transport & Map', 'Live train information, map and your location.'),
-    'ja': ('交通と地図', 'リアルタイム電車情報、地図、現在地。'),
-  },
-  {
-    'si': (
-      'චැට් සහ AI',
-      'Nostr චැට් එක ගිණුමක් නැතිව, encrypted. AI එකක් නැවතුණොත් ඊළඟ එක ස්වයංක්‍රීයව වැඩ කරයි.',
-    ),
-    'en': (
-      'Chat & AI',
-      'Nostr chat with no account, encrypted. If one AI stops, the next takes over automatically.',
-    ),
-    'ja': ('チャットとAI', 'アカウント不要の暗号化Nostrチャット。AIが止まれば次が自動で引き継ぎます。'),
-  },
-  {
-    'si': (
-      'සැකසුම් සහ අවසර',
-      'භාෂාව, නොමිලේ සේවා, backup — අවසර ඉල්ලන්නේ අවශ්‍ය විට පමණි. සූදානම්ද? යමු! 🚀',
-    ),
-    'en': (
-      'Settings & Permissions',
-      'Language, free services, backup — permissions only when needed. Ready? Let\'s go! 🚀',
-    ),
-    'ja': ('設定と許可', '言語、無料サービス、バックアップ。許可は必要な時だけ。準備はいい？行きましょう！🚀'),
-  },
+// ---------------------------------------------------------------------------
+// Guided tour — English ONLY, whatever the UI language is set to.
+// (The LanguageSwitcher above stays for the app shell and Settings.)
+// ---------------------------------------------------------------------------
+const _tourLime = Color(0xFFB8F135);
+const _tourLimeDeep = Color(0xFF4D7C0F);
+const _tourOnLime = Color(0xFF1E2B06);
+
+class _TourStep {
+  const _TourStep(this.icon, this.title, this.body);
+  final IconData icon;
+  final String title;
+  final String body;
+}
+
+const _tourSteps = <_TourStep>[
+  _TourStep(
+    Icons.waving_hand,
+    'Hello! I am Mira',
+    'Welcome to MyLife OS. Manage your whole life in one app — '
+        'let me show you around in a few quick steps.',
+  ),
+  _TourStep(
+    Icons.dashboard,
+    'Dashboard',
+    'World clock, weather, today\'s tasks, your money and my '
+        'suggestions all live here, at a glance.',
+  ),
+  _TourStep(
+    Icons.alarm,
+    'Planner & Alarm',
+    'Tasks, reminders, a world clock and an alarm with your '
+        'choice of sound.',
+  ),
+  _TourStep(
+    Icons.account_balance_wallet,
+    'Money Manager',
+    'Income and expenses, budgets with what is remaining, and a '
+        'monthly PDF report — free, and stored on your phone.',
+  ),
+  _TourStep(
+    Icons.school,
+    'Japanese Study',
+    'Dictionary, flashcards, stroke-order writing practice and '
+        'pronunciation, from N5 to N1.',
+  ),
+  _TourStep(
+    Icons.directions_transit,
+    'Transport & Map',
+    'Live train information, a map and your current location.',
+  ),
+  _TourStep(
+    Icons.chat_bubble,
+    'Chat & AI',
+    'Private Nostr chat with no account and no server, encrypted. '
+        'If one AI stops, the next takes over automatically.',
+  ),
+  _TourStep(
+    Icons.settings,
+    'Settings & Permissions',
+    'Language, free services and backup — permissions are only '
+        'asked when they are needed. Ready? Let\'s go!',
+  ),
 ];
 
 class GuidedTour extends ConsumerStatefulWidget {
@@ -398,22 +388,38 @@ class GuidedTour extends ConsumerStatefulWidget {
 
 class _TourState extends ConsumerState<GuidedTour> {
   int _step = 0;
+  bool _finishing = false;
 
-  Future<void> _finish(AppState app) async {
-    await app.setSetting('tour_done', 'true');
-    if (mounted) Navigator.pop(context);
+  bool get _last => _step == _tourSteps.length - 1;
+
+  void _markDone(AppState app) {
+    // setSetting updates the in-memory map synchronously before the
+    // async DB write, so the tour will not re-show even if we pop now.
+    app.setSetting('tour_done', 'true');
   }
 
-  Future<void> _speak(String text, String lang) async {
+  Future<void> _finish(AppState app) async {
+    if (_finishing) return;
+    _finishing = true;
+    _markDone(app);
+    if (mounted && Navigator.canPop(context)) Navigator.pop(context);
+  }
+
+  void _next(AppState app) {
+    if (_last) {
+      _finish(app);
+    } else {
+      setState(() => _step = (_step + 1).clamp(0, _tourSteps.length - 1));
+    }
+  }
+
+  void _back() =>
+      setState(() => _step = (_step - 1).clamp(0, _tourSteps.length - 1));
+
+  Future<void> _speak(String text) async {
     try {
       final tts = FlutterTts();
-      await tts.setLanguage(
-        lang == 'ja'
-            ? 'ja-JP'
-            : lang == 'si'
-            ? 'si-LK'
-            : 'en-US',
-      );
+      await tts.setLanguage('en-US');
       await tts.speak(text);
     } catch (_) {}
   }
@@ -421,129 +427,251 @@ class _TourState extends ConsumerState<GuidedTour> {
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
-    final lang = app.language;
-    final (title, body) = _tourSteps[_step][lang] ?? _tourSteps[_step]['si']!;
-    final last = _step == _tourSteps.length - 1;
-    return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            children: [
-              const LanguageSwitcher(),
-              const Spacer(),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 350),
-                transitionBuilder: (child, animation) => FadeTransition(
-                  opacity: animation,
-                  child: SlideTransition(
-                    position: Tween(
-                      begin: const Offset(0.08, 0),
-                      end: Offset.zero,
-                    ).animate(animation),
-                    child: child,
-                  ),
-                ),
-                child: Column(
-                  key: ValueKey(_step),
-                  children: [
-                    const MiraMascot(size: 200),
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Column(
-                        children: [
-                          Text(
-                            title,
-                            style: Theme.of(context).textTheme.titleLarge,
-                            textAlign: TextAlign.center,
+    final step = _tourSteps[_step];
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final size = MediaQuery.sizeOf(context);
+    final mascotSize = size.height < 640 ? 128.0 : 196.0;
+    final accent = dark ? _tourLime : _tourLimeDeep;
+    return PopScope(
+      // System back / swipe must also count as "seen" — otherwise the
+      // tour reappears on every launch.
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _markDone(app);
+      },
+      child: Scaffold(
+        body: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: dark
+                  ? const [Color(0xFF141A10), Color(0xFF0B0D0B)]
+                  : const [Color(0xFFF4FBE3), Color(0xFFF2F2F7)],
+            ),
+          ),
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          'Step ${_step + 1} of ${_tourSteps.length}',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: accent,
                           ),
-                          const SizedBox(height: 8),
-                          TypewriterText(body),
-                        ],
+                        ),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(Icons.volume_up),
+                        tooltip: 'Listen',
+                        onPressed: () => _speak('${step.title}. ${step.body}'),
+                      ),
+                      TextButton(
+                        onPressed: () => _finish(app),
+                        child: const Text('Skip'),
+                      ),
+                    ],
+                  ),
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragEnd: (details) {
+                        final v = details.primaryVelocity ?? 0;
+                        if (v < -240) _next(app);
+                        if (v > 240 && _step > 0) _back();
+                      },
+                      child: LayoutBuilder(
+                        builder: (context, constraints) =>
+                            SingleChildScrollView(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minHeight: constraints.maxHeight,
+                                ),
+                                child: Center(
+                                  child: AnimatedSwitcher(
+                                    duration: reduceMotion
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 320),
+                                    transitionBuilder: (child, animation) =>
+                                        FadeTransition(
+                                          opacity: animation,
+                                          child: SlideTransition(
+                                            position: Tween(
+                                              begin: const Offset(0.06, 0),
+                                              end: Offset.zero,
+                                            ).animate(animation),
+                                            child: child,
+                                          ),
+                                        ),
+                                    child: Column(
+                                      key: ValueKey(_step),
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        MiraMascot(size: mascotSize),
+                                        const SizedBox(height: 16),
+                                        Container(
+                                          width: double.infinity,
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 520,
+                                          ),
+                                          padding: const EdgeInsets.all(22),
+                                          decoration: BoxDecoration(
+                                            color: dark
+                                                ? const Color(0xFF1B1E1B)
+                                                : Colors.white,
+                                            borderRadius: BorderRadius.circular(
+                                              24,
+                                            ),
+                                            border: Border.all(
+                                              color: theme
+                                                  .colorScheme
+                                                  .outlineVariant
+                                                  .withValues(
+                                                    alpha: dark ? 0.35 : 0.55,
+                                                  ),
+                                            ),
+                                          ),
+                                          child: Column(
+                                            children: [
+                                              Container(
+                                                width: 46,
+                                                height: 46,
+                                                decoration: BoxDecoration(
+                                                  color: accent.withValues(
+                                                    alpha: 0.16,
+                                                  ),
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: Icon(
+                                                  step.icon,
+                                                  size: 23,
+                                                  color: accent,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 14),
+                                              Text(
+                                                step.title,
+                                                textAlign: TextAlign.center,
+                                                style: const TextStyle(
+                                                  fontSize: 23,
+                                                  fontWeight: FontWeight.w800,
+                                                  letterSpacing: -0.4,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 10),
+                                              TypewriterText(
+                                                step.body,
+                                                key: ValueKey('body-$_step'),
+                                                style: TextStyle(
+                                                  fontSize: 15.5,
+                                                  height: 1.5,
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  for (var i = 0; i < _tourSteps.length; i++)
-                    Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 3),
-                      width: i == _step ? 22 : 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: i == _step
-                            ? Theme.of(context).colorScheme.primary
-                            : Theme.of(context).colorScheme.outlineVariant,
-                        borderRadius: BorderRadius.circular(4),
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      for (var i = 0; i < _tourSteps.length; i++)
+                        AnimatedContainer(
+                          duration: reduceMotion
+                              ? Duration.zero
+                              : const Duration(milliseconds: 240),
+                          margin: const EdgeInsets.symmetric(horizontal: 3),
+                          width: i == _step ? 24 : 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: i == _step
+                                ? accent
+                                : theme.colorScheme.outlineVariant,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(64, 54),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                          ),
+                          onPressed: _step == 0 ? null : _back,
+                          icon: const Icon(Icons.arrow_back, size: 19),
+                          label: const Text('Back'),
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 2,
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _tourLime,
+                            foregroundColor: _tourOnLime,
+                            minimumSize: const Size(64, 54),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            textStyle: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          onPressed: () => _next(app),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(_last ? 'Start' : 'Next'),
+                              const SizedBox(width: 8),
+                              Icon(
+                                _last
+                                    ? Icons.rocket_launch
+                                    : Icons.arrow_forward,
+                                size: 19,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
-              const Spacer(),
-              Row(
-                children: [
-                  TextButton(
-                    onPressed: () => _finish(app),
-                    child: Text(
-                      lang == 'ja'
-                          ? 'スキップ'
-                          : lang == 'en'
-                          ? 'Skip'
-                          : 'මඟහරින්න',
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.volume_up),
-                    tooltip: 'Listen',
-                    onPressed: () => _speak('$title. $body', lang),
-                  ),
-                  const Spacer(),
-                  if (_step > 0)
-                    OutlinedButton(
-                      onPressed: () => setState(() => _step--),
-                      child: Text(
-                        lang == 'ja'
-                            ? '戻る'
-                            : lang == 'en'
-                            ? 'Back'
-                            : 'ආපසු',
-                      ),
-                    ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: () {
-                      if (last) {
-                        _finish(app);
-                      } else {
-                        setState(() => _step++);
-                      }
-                    },
-                    child: Text(
-                      last
-                          ? (lang == 'ja'
-                                ? '始める'
-                                : lang == 'en'
-                                ? 'Start'
-                                : 'ආරම්භ කරන්න')
-                          : (lang == 'ja'
-                                ? '次へ'
-                                : lang == 'en'
-                                ? 'Next'
-                                : 'ඊළඟ'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+            ),
           ),
         ),
       ),

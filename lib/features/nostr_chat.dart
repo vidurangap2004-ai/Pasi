@@ -33,10 +33,15 @@ class NostrChatService {
       : _nostr.nips.nip19.encodePublicKeyToNpub(keyPair!.public);
 
   static Future<NostrKeyPairs?> loadIdentity() async {
-    final priv = await SecureKeys.get('nostr_private_key');
-    if (priv == null || priv.isEmpty) return null;
-    keyPair = NostrKeyPairs(private: priv);
-    return keyPair;
+    try {
+      final priv = await SecureKeys.get('nostr_private_key');
+      if (priv == null || priv.isEmpty) return null;
+      keyPair = NostrKeyPairs(private: priv);
+      return keyPair;
+    } catch (_) {
+      keyPair = null;
+      return null;
+    }
   }
 
   static Future<NostrKeyPairs> generateIdentity() async {
@@ -57,8 +62,9 @@ class NostrChatService {
     return kp;
   }
 
-  static String exportNsec() =>
-      _nostr.nips.nip19.encodePrivateKeyToNsec(keyPair!.private);
+  static String exportNsec() => keyPair == null
+      ? ''
+      : _nostr.nips.nip19.encodePrivateKeyToNsec(keyPair!.private);
 
   static String pubkeyFromNpub(String npubOrHex) {
     final input = npubOrHex.trim();
@@ -74,13 +80,20 @@ class NostrChatService {
   }
 
   static Future<bool> connect(AppState app) async {
-    if (keyPair == null) await loadIdentity();
-    if (keyPair == null) return false;
-    final signer = NostrLocalKeySigner(keyPair!);
-    final result = await _nostr.connect(relays(app), signer: signer);
-    connected = result.isSuccess;
-    if (connected) _subscribe(app);
-    return connected;
+    try {
+      if (keyPair == null) await loadIdentity();
+      if (keyPair == null) return false;
+      final signer = NostrLocalKeySigner(keyPair!);
+      final result = await _nostr
+          .connect(relays(app), signer: signer)
+          .timeout(const Duration(seconds: 15));
+      connected = result.isSuccess;
+      if (connected) _subscribe(app);
+      return connected;
+    } catch (_) {
+      connected = false;
+      return false;
+    }
   }
 
   static void _subscribe(AppState app) {
@@ -106,6 +119,7 @@ class NostrChatService {
                     .firstOrNull ??
                 sender)
           : sender;
+      if (app.db == null) return;
       // Dedupe by rumor id.
       final existing = await app.db!.list('chat_messages');
       if (existing.any((m) => '${m['extra']}'.contains('${rumor.id}'))) {
@@ -149,6 +163,7 @@ class NostrChatService {
 
   /// Sends a NIP-17 DM. Returns true when a relay accepted it.
   static Future<bool> send(AppState app, String peerPubkey, String text) async {
+    if (app.db == null || text.trim().isEmpty) return false;
     if (keyPair == null) await loadIdentity();
     if (keyPair == null) return false;
     if (!connected) await connect(app);
@@ -159,9 +174,17 @@ class NostrChatService {
     );
     var ok = false;
     for (final recipient in [peerPubkey, keyPair!.public]) {
-      final wrap = await nip17.wrapMessage(rumor, recipient);
-      final result = await _nostr.publish(wrap);
-      if (result.isSuccess && recipient == peerPubkey) ok = true;
+      try {
+        final wrap = await nip17
+            .wrapMessage(rumor, recipient)
+            .timeout(const Duration(seconds: 10));
+        final result = await _nostr
+            .publish(wrap)
+            .timeout(const Duration(seconds: 15));
+        if (result.isSuccess && recipient == peerPubkey) ok = true;
+      } catch (_) {
+        // Recorded below as failed; user can retry.
+      }
     }
     await app.db!.insert('chat_messages', {
       'title': peerPubkey,
@@ -176,8 +199,9 @@ class NostrChatService {
   }
 
   static Future<bool> publishProfile(AppState app, String name) async {
-    if (keyPair == null) return false;
+    if (keyPair == null || name.trim().isEmpty) return false;
     if (!connected) await connect(app);
+    if (!connected) return false;
     final signer = NostrLocalKeySigner(keyPair!);
     final event = await signer.sign(
       NostrEvent(
@@ -190,8 +214,14 @@ class NostrChatService {
         tags: const [],
       ),
     );
-    final result = await _nostr.publish(event);
-    return result.isSuccess;
+    try {
+      final result = await _nostr
+          .publish(event)
+          .timeout(const Duration(seconds: 15));
+      return result.isSuccess;
+    } catch (_) {
+      return false;
+    }
   }
 }
 
@@ -205,15 +235,37 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
   bool _loading = true;
   String? _openPeer;
   String _openName = '';
+  Future<Map<String, List<Map<String, Object?>>>>? _future;
+  int? _futureRevision;
+  Map<String, List<Map<String, Object?>>>? _lastData;
+
+  static String _short(String v, int n) =>
+      v.length <= n ? v : v.substring(0, n);
+  static String? _peerOf(Map<String, Object?> c) {
+    try {
+      final extra = jsonDecode('${c['extra'] ?? '{}'}');
+      if (extra is Map) {
+        final peer = '${extra['pubkey'] ?? ''}';
+        if (peer.length >= 12) return peer;
+      }
+    } catch (_) {}
+    return null;
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final app = ref.read(appStateProvider);
-      await NostrChatService.loadIdentity();
-      if (NostrChatService.keyPair != null) {
-        await NostrChatService.connect(app);
+      try {
+        await NostrChatService.loadIdentity().timeout(
+          const Duration(seconds: 10),
+        );
+        if (NostrChatService.keyPair != null) {
+          await NostrChatService.connect(app);
+        }
+      } catch (_) {
+        // Fall through to identity/setup UI instead of spinning forever.
       }
       if (mounted) setState(() => _loading = false);
     });
@@ -239,9 +291,11 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
             icon: const Icon(Icons.key),
             label: const Text('නව අනන්‍යතාවක් හදන්න Create identity'),
             onPressed: () async {
-              await NostrChatService.generateIdentity();
-              await NostrChatService.connect(app);
-              setState(() {});
+              try {
+                await NostrChatService.generateIdentity();
+                await NostrChatService.connect(app);
+              } catch (_) {}
+              if (mounted) setState(() {});
             },
           ),
           OutlinedButton.icon(
@@ -252,15 +306,25 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
         ],
       );
     }
+    if (app.db == null) return Center(child: Text(app.l.t('noData')));
+    if (_future == null || _futureRevision != app.revision) {
+      _futureRevision = app.revision;
+      _future = () async {
+        final lists = await Future.wait([
+          app.db!.list('communication_items'),
+          app.db!.list('chat_messages', orderBy: 'id ASC'),
+        ]);
+        return {'contacts': lists[0], 'messages': lists[1]};
+      }();
+    }
     return FutureBuilder<Map<String, List<Map<String, Object?>>>>(
-      key: ValueKey(app.revision),
-      future: () async {
-        return <String, List<Map<String, Object?>>>{
-          'contacts': await app.db!.list('communication_items'),
-          'messages': await app.db!.list('chat_messages', orderBy: 'id ASC'),
-        };
-      }(),
+      future: _future,
+      initialData: _lastData,
       builder: (context, snap) {
+        if (snap.hasData) _lastData = snap.data;
+        if (!snap.hasData && !snap.hasError) {
+          return const Center(child: CircularProgressIndicator());
+        }
         final contacts = (snap.data?['contacts'] ?? [])
             .where((c) => c['category'] == 'NostrContact')
             .toList();
@@ -302,7 +366,7 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
                         OutlinedButton(
                           onPressed: () async {
                             await NostrChatService.connect(app);
-                            setState(() {});
+                            if (mounted) setState(() {});
                           },
                           child: const Text('Reconnect'),
                         ),
@@ -337,11 +401,11 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
               for (final peer in requests)
                 ListTile(
                   leading: const Icon(Icons.mark_email_unread),
-                  title: Text(peer.substring(0, 16)),
+                  title: Text(_short(peer, 16)),
                   subtitle: const Text('පිළිගැනීමට tap කරන්න'),
                   onTap: () => setState(() {
                     _openPeer = peer;
-                    _openName = peer.substring(0, 12);
+                    _openName = _short(peer, 12);
                   }),
                 ),
             ],
@@ -354,42 +418,52 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
             for (final c in contacts)
               Builder(
                 builder: (context) {
-                  final extra = jsonDecode('${c['extra']}') as Map;
-                  final peer = '${extra['pubkey']}';
+                  final peer = _peerOf(c);
+                  if (peer == null) return const SizedBox.shrink();
+                  final title = '${c['title'] ?? ''}'.trim();
                   final unread = messages
                       .where(
                         (m) => m['title'] == peer && m['status'] == 'unread',
                       )
                       .length;
                   return ListTile(
-                    leading: CircleAvatar(child: Text('${c['title']}'[0])),
-                    title: Text('${c['title']}'),
-                    subtitle: Text(peer.substring(0, 16)),
-                    trailing: unread > 0
-                        ? Badge(label: Text('$unread'))
-                        : const Icon(Icons.chevron_right),
+                    leading: CircleAvatar(
+                      child: Text(title.isEmpty ? '?' : title[0]),
+                    ),
+                    title: Text(title.isEmpty ? _short(peer, 12) : title),
+                    subtitle: Text(_short(peer, 16)),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (unread > 0) Badge(label: Text('$unread')),
+                        PopupMenuButton<String>(
+                          onSelected: (action) async {
+                            if (action == 'delete') {
+                              await _deleteContact(app, c);
+                            } else if (action == 'block') {
+                              await _blockContact(app, peer, title);
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            PopupMenuItem(
+                              value: 'block',
+                              child: Text(
+                                app.l.tr('Block කරන්න', 'Block', 'ブロック'),
+                              ),
+                            ),
+                            PopupMenuItem(
+                              value: 'delete',
+                              child: Text(app.l.t('delete')),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                     onTap: () => setState(() {
                       _openPeer = peer;
                       _openName = '${c['title']}';
                     }),
-                    onLongPress: () async {
-                      if (await confirmDialog(
-                        context,
-                        'Block කරන්නද?',
-                        '${c['title']}',
-                      )) {
-                        final blocked =
-                            (app.settings['nostr_blocked'] ?? '')
-                                .split(',')
-                                .where((e) => e.isNotEmpty)
-                                .toSet()
-                              ..add(peer);
-                        await app.setSetting(
-                          'nostr_blocked',
-                          blocked.join(','),
-                        );
-                      }
-                    },
+                    onLongPress: () => _blockContact(app, peer, title),
                   );
                 },
               ),
@@ -397,6 +471,46 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
         );
       },
     );
+  }
+
+  Future<void> _blockContact(AppState app, String peer, String title) async {
+    if (await confirmDialog(
+      context,
+      app.l.tr('Block කරන්නද?', 'Block?', 'ブロックしますか？'),
+      title,
+    )) {
+      final blocked =
+          (app.settings['nostr_blocked'] ?? '')
+              .split(',')
+              .where((e) => e.isNotEmpty)
+              .toSet()
+            ..add(peer);
+      await app.setSetting('nostr_blocked', blocked.join(','));
+    }
+  }
+
+  Future<void> _deleteContact(
+    AppState app,
+    Map<String, Object?> contact,
+  ) async {
+    if (app.db == null || contact['id'] is! num) return;
+    final ok = await confirmDialog(
+      context,
+      app.l.t('delete'),
+      app.l.tr(
+        '"${contact['title'] ?? ''}" සම්බන්ධතාව මකන්නද? (පණිවිඩ ඉතිරි වේ)',
+        'Delete contact "${contact['title'] ?? ''}"? (Messages are kept)',
+        '連絡先を削除しますか？（メッセージは残ります）',
+      ),
+    );
+    if (!ok) return;
+    try {
+      await app.db!.delete(
+        'communication_items',
+        (contact['id'] as num).toInt(),
+      );
+      app.bump();
+    } catch (_) {}
   }
 
   Future<void> _importDialog(AppState app) async {
@@ -413,7 +527,7 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('අවලංගු කරන්න'),
+            child: Text(ref.read(appStateProvider).l.t('cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
@@ -422,11 +536,13 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
         ],
       ),
     );
-    if (ok != true) return;
+    final input = ctrl.text.trim();
+    ctrl.dispose();
+    if (ok != true || input.isEmpty) return;
     try {
-      await NostrChatService.importIdentity(ctrl.text);
+      await NostrChatService.importIdentity(input);
       await NostrChatService.connect(app);
-      setState(() {});
+      if (mounted) setState(() {});
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -472,21 +588,20 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('අවලංගු කරන්න'),
+            child: Text(ref.read(appStateProvider).l.t('cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('සුරකින්න'),
+            child: Text(ref.read(appStateProvider).l.t('save')),
           ),
         ],
       ),
     );
-    if (ok != true) return;
-    await app.setSetting('nostr_name', ctrl.text.trim());
-    final published = await NostrChatService.publishProfile(
-      app,
-      ctrl.text.trim(),
-    );
+    final name = ctrl.text.trim();
+    ctrl.dispose();
+    if (ok != true || name.isEmpty) return;
+    await app.setSetting('nostr_name', name);
+    final published = await NostrChatService.publishProfile(app, name);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -510,7 +625,7 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('අවලංගු කරන්න'),
+            child: Text(ref.read(appStateProvider).l.t('cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
@@ -519,15 +634,34 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
         ],
       ),
     );
+    final rawRelays = ctrl.text;
+    ctrl.dispose();
     if (ok != true) return;
-    final relays = ctrl.text
+    final relays = rawRelays
         .split('\n')
         .map((e) => e.trim())
-        .where((e) => e.startsWith('wss://'))
+        .where((e) => e.startsWith('wss://') && e.length > 6)
+        .toSet()
         .join(',');
+    if (relays.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              app.l.tr(
+                'wss:// relay ලිපිනයක් දාන්න.',
+                'Enter at least one wss:// relay.',
+                'wss:// リレーを1つ以上入力してください。',
+              ),
+            ),
+          ),
+        );
+      }
+      return;
+    }
     await app.setSetting('nostr_relays', relays);
     await NostrChatService.connect(app);
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   Future<void> _addContact(AppState app) async {
@@ -537,23 +671,25 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('සම්බන්ධතාව Add contact'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(labelText: 'නම Nickname'),
-            ),
-            TextField(
-              controller: npubCtrl,
-              decoration: const InputDecoration(labelText: 'npub1…'),
-            ),
-          ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(labelText: 'නම Nickname'),
+              ),
+              TextField(
+                controller: npubCtrl,
+                decoration: const InputDecoration(labelText: 'npub1…'),
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('අවලංගු කරන්න'),
+            child: Text(ref.read(appStateProvider).l.t('cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
@@ -562,13 +698,42 @@ class _NostrChatState extends ConsumerState<NostrChatScreen> {
         ],
       ),
     );
-    if (ok != true || npubCtrl.text.trim().isEmpty) return;
+    final npubInput = npubCtrl.text.trim();
+    final nickname = nameCtrl.text.trim();
+    npubCtrl.dispose();
+    nameCtrl.dispose();
+    if (ok != true || npubInput.isEmpty || app.db == null) return;
     try {
-      final pubkey = NostrChatService.pubkeyFromNpub(npubCtrl.text);
+      final pubkey = NostrChatService.pubkeyFromNpub(npubInput).toLowerCase();
+      final isHex64 = RegExp(r'^[0-9a-f]{64}$').hasMatch(pubkey);
+      if (!isHex64) {
+        throw const FormatException('invalid pubkey');
+      }
+      if (pubkey == NostrChatService.keyPair?.public) {
+        throw const FormatException('own pubkey');
+      }
+      final existing = await app.db!.list('communication_items');
+      final duplicate = existing.any(
+        (c) => c['category'] == 'NostrContact' && _peerOf(c) == pubkey,
+      );
+      if (duplicate) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                app.l.tr(
+                  'මෙම සම්බන්ධතාව දැනටමත් ඇත.',
+                  'This contact already exists.',
+                  'この連絡先は既に存在します。',
+                ),
+              ),
+            ),
+          );
+        }
+        return;
+      }
       await app.db!.insert('communication_items', {
-        'title': nameCtrl.text.trim().isEmpty
-            ? pubkey.substring(0, 12)
-            : nameCtrl.text.trim(),
+        'title': nickname.isEmpty ? _short(pubkey, 12) : nickname,
         'category': 'NostrContact',
         'status': 'contact',
         'extra': jsonEncode({'pubkey': pubkey}),
@@ -618,6 +783,10 @@ class _NostrConversation extends ConsumerStatefulWidget {
 
 class _NostrConversationState extends ConsumerState<_NostrConversation> {
   final _input = TextEditingController();
+  Future<List<Map<String, Object?>>>? _future;
+  int? _futureRevision;
+  List<Map<String, Object?>>? _lastData;
+  final Set<int> _markedRead = {};
   @override
   void dispose() {
     _input.dispose();
@@ -625,6 +794,30 @@ class _NostrConversationState extends ConsumerState<_NostrConversation> {
   }
 
   bool _sending = false;
+
+  Future<void> _sendText(AppState app, String text) async {
+    if (_sending || text.trim().isEmpty) return;
+    setState(() => _sending = true);
+    try {
+      await NostrChatService.send(app, widget.peer, text);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              app.l.tr(
+                'යවන්න බැරි වුණා. නැවත උත්සාහ කරන්න.',
+                'Could not send. Please try again.',
+                '送信できませんでした。もう一度お試しください。',
+              ),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -640,72 +833,116 @@ class _NostrConversationState extends ConsumerState<_NostrConversation> {
           subtitle: const Text('NIP-17 encrypted · relays කියවිය නොහැක'),
         ),
         Expanded(
-          child: FutureBuilder<List<Map<String, Object?>>>(
-            key: ValueKey(app.revision),
-            future: app.db!.list('chat_messages', orderBy: 'id ASC'),
-            builder: (context, snap) {
-              final msgs = (snap.data ?? [])
-                  .where(
-                    (m) =>
-                        m['title'] == widget.peer &&
-                        '${m['extra']}'.contains('nostr'),
-                  )
-                  .toList();
-              // Mark read.
-              for (final m in msgs.where(
-                (m) => m['status'] == 'unread' || m['status'] == 'request',
-              )) {
-                app.db!.update('chat_messages', m['id'] as int, {
-                  'status': 'read',
-                });
+          child: Builder(
+            builder: (context) {
+              if (app.db == null) {
+                return Center(child: Text(app.l.t('noData')));
               }
-              if (msgs.isEmpty) {
-                return const Center(child: Text('පණිවිඩ නැත.'));
+              if (_future == null || _futureRevision != app.revision) {
+                _futureRevision = app.revision;
+                _future = app.db!.list('chat_messages', orderBy: 'id ASC');
               }
-              return ListView.builder(
-                padding: const EdgeInsets.all(12),
-                itemCount: msgs.length,
-                itemBuilder: (context, i) {
-                  final m = msgs[i];
-                  final mine = m['category'] == 'me';
-                  final when = DateTime.tryParse('${m['date']}');
-                  final tick = switch (m['status']) {
-                    'published' => ' ✓✓',
-                    'failed' => ' ⚠️ failed — නැවත උත්සාහ කරන්න',
-                    _ => '',
-                  };
-                  return Align(
-                    alignment: mine
-                        ? Alignment.centerRight
-                        : Alignment.centerLeft,
-                    child: Container(
-                      margin: const EdgeInsets.symmetric(vertical: 4),
-                      padding: const EdgeInsets.all(10),
-                      constraints: const BoxConstraints(maxWidth: 300),
-                      decoration: BoxDecoration(
-                        color: mine
-                            ? Theme.of(context).colorScheme.primaryContainer
-                            : Theme.of(context)
-                                  .colorScheme
-                                  .surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(14),
+              return FutureBuilder<List<Map<String, Object?>>>(
+                future: _future,
+                initialData: _lastData,
+                builder: (context, snap) {
+                  if (snap.hasData) _lastData = snap.data;
+                  if (!snap.hasData && !snap.hasError) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final msgs = (snap.data ?? [])
+                      .where(
+                        (m) =>
+                            m['title'] == widget.peer &&
+                            '${m['extra']}'.contains('nostr'),
+                      )
+                      .toList();
+                  // Mark read once per message, after this frame — never
+                  // write to the DB inside build on every rebuild.
+                  final toMark = msgs
+                      .where(
+                        (m) =>
+                            (m['status'] == 'unread' ||
+                                m['status'] == 'request') &&
+                            m['id'] is num &&
+                            !_markedRead.contains((m['id'] as num).toInt()),
+                      )
+                      .toList();
+                  if (toMark.isNotEmpty) {
+                    for (final m in toMark) {
+                      _markedRead.add((m['id'] as num).toInt());
+                    }
+                    WidgetsBinding.instance.addPostFrameCallback((_) async {
+                      for (final m in toMark) {
+                        try {
+                          await app.db?.update(
+                            'chat_messages',
+                            (m['id'] as num).toInt(),
+                            {'status': 'read'},
+                          );
+                        } catch (_) {}
+                      }
+                    });
+                  }
+                  if (msgs.isEmpty) {
+                    return Center(
+                      child: Text(
+                        app.l.tr(
+                          'පණිවිඩ නැත.',
+                          'No messages yet.',
+                          'メッセージがまだありません。',
+                        ),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (parseStickerMessage('${m['note']}') != null)
-                            StickerImage(
-                              id: parseStickerMessage('${m['note']}')!,
-                            )
-                          else
-                            Text('${m['note']}'),
-                          Text(
-                            '${when != null ? '${when.hour.toString().padLeft(2, '0')}:${when.minute.toString().padLeft(2, '0')}' : ''}$tick',
-                            style: const TextStyle(fontSize: 10),
+                    );
+                  }
+                  return ListView.builder(
+                    padding: const EdgeInsets.all(12),
+                    itemCount: msgs.length,
+                    itemBuilder: (context, i) {
+                      final m = msgs[i];
+                      final mine = m['category'] == 'me';
+                      final when = DateTime.tryParse('${m['date']}');
+                      final tick = switch (m['status']) {
+                        'published' => ' ✓✓',
+                        'failed' => ' ⚠️ failed — නැවත උත්සාහ කරන්න',
+                        _ => '',
+                      };
+                      return Align(
+                        alignment: mine
+                            ? Alignment.centerRight
+                            : Alignment.centerLeft,
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          padding: const EdgeInsets.all(10),
+                          constraints: BoxConstraints(
+                            maxWidth: MediaQuery.sizeOf(context).width * 0.78,
                           ),
-                        ],
-                      ),
-                    ),
+                          decoration: BoxDecoration(
+                            color: mine
+                                ? Theme.of(context).colorScheme.primaryContainer
+                                : Theme.of(context)
+                                      .colorScheme
+                                      .surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (parseStickerMessage('${m['note']}') != null)
+                                StickerImage(
+                                  id: parseStickerMessage('${m['note']}')!,
+                                )
+                              else
+                                Text('${m['note']}'),
+                              Text(
+                                '${when != null ? '${when.hour.toString().padLeft(2, '0')}:${when.minute.toString().padLeft(2, '0')}' : ''}$tick',
+                                style: const TextStyle(fontSize: 10),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
                   );
                 },
               );
@@ -724,11 +961,7 @@ class _NostrConversationState extends ConsumerState<_NostrConversation> {
                 children: [
                   for (final sticker in suggestions)
                     InkWell(
-                      onTap: () => NostrChatService.send(
-                        app,
-                        widget.peer,
-                        stickerMessage(sticker.id),
-                      ),
+                      onTap: () => _sendText(app, stickerMessage(sticker.id)),
                       child: StickerImage(id: sticker.id, size: 72),
                     ),
                 ],
@@ -745,20 +978,22 @@ class _NostrConversationState extends ConsumerState<_NostrConversation> {
                 tooltip: 'Stickers',
                 onPressed: () => showStickerPicker(
                   context,
-                  (id) => NostrChatService.send(
-                    app,
-                    widget.peer,
-                    stickerMessage(id),
-                  ),
+                  (id) => _sendText(app, stickerMessage(id)),
                 ),
               ),
               Expanded(
                 child: TextField(
                   controller: _input,
-                  decoration: const InputDecoration(
-                    hintText: 'පණිවිඩය Message…',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    hintText: app.l.tr('පණිවිඩය…', 'Message…', 'メッセージ…'),
+                    border: const OutlineInputBorder(),
                   ),
+                  onSubmitted: (_) async {
+                    final text = _input.text.trim();
+                    if (text.isEmpty || _sending) return;
+                    _input.clear();
+                    await _sendText(app, text);
+                  },
                 ),
               ),
               IconButton(
@@ -770,10 +1005,8 @@ class _NostrConversationState extends ConsumerState<_NostrConversation> {
                     : () async {
                         final text = _input.text.trim();
                         if (text.isEmpty) return;
-                        setState(() => _sending = true);
                         _input.clear();
-                        await NostrChatService.send(app, widget.peer, text);
-                        if (mounted) setState(() => _sending = false);
+                        await _sendText(app, text);
                       },
               ),
             ],

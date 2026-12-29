@@ -39,25 +39,100 @@ Future<bool> confirmDialog(
   String title,
   String body,
 ) async {
+  // Localize from app state when available; fall back to bilingual text
+  // (e.g. if called outside the ProviderScope).
+  String cancel = 'Cancel / අවලංගු කරන්න';
+  String confirm = 'Confirm / තහවුරු කරන්න';
+  try {
+    final app = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(appStateProvider);
+    cancel = app.l.t('cancel');
+    confirm = app.l.t('confirm');
+  } catch (_) {}
   final r = await showDialog<bool>(
     context: context,
-    builder: (_) => AlertDialog(
+    builder: (ctx) => AlertDialog(
+      insetPadding: EdgeInsets.fromLTRB(
+        16,
+        24,
+        16,
+        24 + MediaQuery.of(ctx).viewInsets.bottom,
+      ),
       title: Text(title),
-      content: Text(body),
+      content: SingleChildScrollView(child: Text(body)),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('Cancel / අවලංගු'),
+          onPressed: () => Navigator.pop(ctx, false),
+          child: Text(cancel),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          child: const Text('Confirm / තහවුරු'),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: Text(confirm),
         ),
       ],
     ),
   );
   return r ?? false;
 }
+
+/// Display text for stored category/status/extra-field values. Stored
+/// values themselves never change, so filters and old records keep working.
+String displayValue(AppState app, String value) => switch (value) {
+  'All' => app.l.tr('සියල්ල', 'All', 'すべて'),
+  'pending' => app.l.tr('ඉතිරි', 'Pending', '未完了'),
+  'done' => app.l.tr('සම්පූර්ණයි', 'Done', '完了'),
+  'applied' => app.l.tr('අයදුම් කළා', 'Applied', '応募済み'),
+  'interview' => app.l.tr('සම්මුඛ පරීක්ෂණය', 'Interview', '面接'),
+  'offer' => app.l.tr('රැකියා දීමනාව', 'Offer', '内定'),
+  'rejected' => app.l.tr('ප්‍රතික්ෂේප විය', 'Rejected', '不採用'),
+  'to read' => app.l.tr('කියවීමට', 'To read', '読みたい'),
+  'reading' => app.l.tr('කියවමින්', 'Reading', '読書中'),
+  'planned' => app.l.tr('සැලසුම් කළා', 'Planned', '計画済み'),
+  'booked' => app.l.tr('වෙන් කළා', 'Booked', '予約済み'),
+  'to buy' => app.l.tr('ගැනීමට', 'To buy', '購入予定'),
+  'bought' => app.l.tr('ගත්තා', 'Bought', '購入済み'),
+  'Breakfast' => app.l.tr('උදෑසන ආහාරය', 'Breakfast', '朝食'),
+  'Lunch' => app.l.tr('දිවා ආහාරය', 'Lunch', '昼食'),
+  'Dinner' => app.l.tr('රාත්‍රී ආහාරය', 'Dinner', '夕食'),
+  'Snack' => app.l.tr('අතුරුපස', 'Snack', '軽食'),
+  'Train' => app.l.tr('දුම්රිය', 'Train', '電車'),
+  'Bus' => app.l.tr('බස් රථය', 'Bus', 'バス'),
+  'Walk' => app.l.tr('ඇවිදීම', 'Walk', '徒歩'),
+  'Other' => app.l.tr('වෙනත්', 'Other', 'その他'),
+  'Food' => app.l.tr('ආහාර', 'Food', '食事'),
+  'company' => app.l.tr('සමාගම', 'Company', '会社'),
+  'position' => app.l.tr('තනතුර', 'Position', '職種'),
+  'contact' => app.l.tr('සම්බන්ධතාව', 'Contact', '連絡先'),
+  'from_station' => app.l.tr('ආරම්භක ස්ථානය', 'From station', '出発駅'),
+  'to_station' => app.l.tr('ගමනාන්ත ස්ථානය', 'To station', '到着駅'),
+  'duration' => app.l.tr('කාලය', 'Duration', '所要時間'),
+  'transfers' => app.l.tr('මාරු කිරීම්', 'Transfers', '乗り換え'),
+  'ingredients' => app.l.tr('අමුද්‍රව්‍ය', 'Ingredients', '材料'),
+  'steps' => app.l.tr('පියවර', 'Steps', '手順'),
+  'quantity' => app.l.tr('ප්‍රමාණය', 'Quantity', '数量'),
+  'warranty_until' => app.l.tr('වගකීම අවසන්', 'Warranty until', '保証期限'),
+  'return_deadline' => app.l.tr(
+    'ආපසු දීමේ අවසන් දිනය',
+    'Return deadline',
+    '返品期限',
+  ),
+  'store' => app.l.tr('සාප්පුව', 'Store', '店'),
+  'target' => app.l.tr('ඉලක්කය', 'Target', '目標'),
+  'streak' => app.l.tr('අඛණ්ඩ දින', 'Streak', '連続日数'),
+  'value' => app.l.tr('අගය', 'Value', '値'),
+  'unit' => app.l.tr('ඒකකය', 'Unit', '単位'),
+  'recipient' => app.l.tr('ලබන්නා', 'Recipient', '宛先'),
+  'phone_or_email' => app.l.tr('දුරකථනය / ඊමේල්', 'Phone / email', '電話・メール'),
+  'relationship' => app.l.tr('සම්බන්ධතාව', 'Relationship', '関係'),
+  'author_or_url' => app.l.tr('කතුවරයා / URL', 'Author / URL', '著者・URL'),
+  'progress' => app.l.tr('ප්‍රගතිය', 'Progress', '進捗'),
+  'destination' => app.l.tr('ගමනාන්තය', 'Destination', '目的地'),
+  'details' => app.l.tr('විස්තර', 'Details', '詳細'),
+  'person' => app.l.tr('පුද්ගලයා', 'Person', '相手'),
+  _ => value,
+};
 
 class GenericModuleScreen extends ConsumerStatefulWidget {
   const GenericModuleScreen({super.key, required this.config});
@@ -69,11 +144,34 @@ class GenericModuleScreen extends ConsumerStatefulWidget {
 class _State extends ConsumerState<GenericModuleScreen> {
   String _query = '';
   String? _filter;
+  Future<List<Map<String, Object?>>>? _future;
+  int _loadedRevision = -1;
 
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appStateProvider);
-    final db = app.db!;
+    final db = app.db;
+    if (db == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            app.l.tr(
+              'දත්ත ගබඩාව විවෘත වී නැත.',
+              'Database is not open.',
+              'データベースが開いていません。',
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    // Cache the future: search typing setStates this screen and must not
+    // re-query (or reset scroll via a revision key) on every keystroke.
+    if (_future == null || _loadedRevision != app.revision) {
+      _loadedRevision = app.revision;
+      _future = db.list(widget.config.table);
+    }
     return Scaffold(
       body: Column(
         children: [
@@ -104,7 +202,7 @@ class _State extends ConsumerState<GenericModuleScreen> {
               child: Row(
                 children: [
                   ChoiceChip(
-                    label: const Text('All / සියල්ල'),
+                    label: Text(displayValue(app, 'All')),
                     selected: _filter == null,
                     onSelected: (_) => setState(() => _filter = null),
                   ),
@@ -112,7 +210,7 @@ class _State extends ConsumerState<GenericModuleScreen> {
                     Padding(
                       padding: const EdgeInsets.only(left: 8),
                       child: ChoiceChip(
-                        label: Text(c),
+                        label: Text(displayValue(app, c)),
                         selected: _filter == c,
                         onSelected: (_) => setState(() => _filter = c),
                       ),
@@ -122,9 +220,21 @@ class _State extends ConsumerState<GenericModuleScreen> {
             ),
           Expanded(
             child: FutureBuilder<List<Map<String, Object?>>>(
-              key: ValueKey(app.revision),
-              future: db.list(widget.config.table),
+              future: _future,
               builder: (context, snap) {
+                if (snap.hasError) {
+                  return Center(
+                    child: FilledButton(
+                      onPressed: () => setState(() {
+                        _future = null;
+                        _loadedRevision = -1;
+                      }),
+                      child: Text(
+                        app.l.tr('නැවත උත්සාහ කරන්න', 'Retry', '再試行'),
+                      ),
+                    ),
+                  );
+                }
                 if (!snap.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
@@ -146,22 +256,28 @@ class _State extends ConsumerState<GenericModuleScreen> {
                   return Center(child: Text(app.l.t('noData')));
                 }
                 return ListView.builder(
+                  padding: const EdgeInsets.only(bottom: 96),
                   itemCount: rows.length,
                   itemBuilder: (context, i) {
                     final r = rows[i];
                     final extra = AppDb.decodeExtra(r['extra']);
+                    final amountValue = r['amount'] is num
+                        ? (r['amount'] as num).toDouble()
+                        : double.tryParse('${r['amount'] ?? ''}');
                     final subtitle = [
-                      if (r['category'] != null) '${r['category']}',
-                      if (r['status'] != null) '${r['status']}',
+                      if ('${r['category'] ?? ''}'.isNotEmpty)
+                        displayValue(app, '${r['category']}'),
+                      if ('${r['status'] ?? ''}'.isNotEmpty)
+                        displayValue(app, '${r['status']}'),
                       if (r['date'] != null) '${r['date']}',
-                      if (r['amount'] != null)
-                        formatMoney(
-                          (r['amount'] as num).toDouble(),
-                          app.currency,
-                        ),
+                      if (amountValue != null)
+                        formatMoney(amountValue, app.currency),
                       if (extra.isNotEmpty)
                         extra.entries
-                            .map((e) => '${e.key}: ${e.value}')
+                            .where((e) => e.key != 'file_path')
+                            .map(
+                              (e) => '${displayValue(app, e.key)}: ${e.value}',
+                            )
                             .join(' · '),
                       if ('${r['note'] ?? ''}'.isNotEmpty) '${r['note']}',
                     ].join('\n');
@@ -172,7 +288,7 @@ class _State extends ConsumerState<GenericModuleScreen> {
                       ),
                       child: ListTile(
                         leading: Icon(widget.config.icon),
-                        title: Text('${r['title']}'),
+                        title: Text('${r['title'] ?? ''}'),
                         subtitle: Text(subtitle),
                         isThreeLine: subtitle.contains('\n'),
                         trailing: PopupMenuButton<String>(
@@ -181,26 +297,37 @@ class _State extends ConsumerState<GenericModuleScreen> {
                               await _edit(context, app, r);
                             } else if (v == 'delete') {
                               if (await confirmDialog(
-                                context,
-                                app.l.t('delete'),
-                                '${r['title']}',
-                              )) {
+                                    context,
+                                    app.l.t('delete'),
+                                    '${r['title'] ?? ''}',
+                                  ) &&
+                                  context.mounted) {
                                 await app.deleteWithTrash(
                                   widget.config.table,
                                   r,
                                 );
                                 if (context.mounted) {
+                                  final trashIndex = app.trashItems.length - 1;
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
-                                      content: const Text(
-                                        'කුණු බඳුනට දැම්මා (දින 30) Moved to trash',
-                                      ),
-                                      action: SnackBarAction(
-                                        label: 'Undo',
-                                        onPressed: () => app.restoreFromTrash(
-                                          app.trashItems.length - 1,
+                                      content: Text(
+                                        app.l.tr(
+                                          'කුණු බඳුනට දැම්මා (දින 30)',
+                                          'Moved to trash (30 days)',
+                                          'ゴミ箱に移動しました（30日間）',
                                         ),
                                       ),
+                                      action: trashIndex < 0
+                                          ? null
+                                          : SnackBarAction(
+                                              label: app.l.tr(
+                                                'අවලංගු කරන්න',
+                                                'Undo',
+                                                '元に戻す',
+                                              ),
+                                              onPressed: () => app
+                                                  .restoreFromTrash(trashIndex),
+                                            ),
                                     ),
                                   );
                                 }
@@ -240,6 +367,7 @@ class _State extends ConsumerState<GenericModuleScreen> {
     AppState app,
     Map<String, Object?>? existing,
   ) async {
+    if (app.db == null) return;
     final extra = AppDb.decodeExtra(existing?['extra']);
     final title = TextEditingController(text: '${existing?['title'] ?? ''}');
     final note = TextEditingController(text: '${existing?['note'] ?? ''}');
@@ -251,20 +379,36 @@ class _State extends ConsumerState<GenericModuleScreen> {
       for (final f in widget.config.extraFields)
         f: TextEditingController(text: '${extra[f] ?? ''}'),
     };
+    // A stored category/status outside the configured list (e.g. a shop
+    // name saved as a purchase category) must be added to the items,
+    // otherwise DropdownButtonFormField asserts and the dialog crashes.
+    final categories = [...widget.config.categories];
     String? category =
         existing?['category'] as String? ??
-        (widget.config.categories.isEmpty
-            ? null
-            : widget.config.categories.first);
+        (categories.isEmpty ? null : categories.first);
+    if (category != null && !categories.contains(category)) {
+      categories.add(category);
+    }
+    final statuses = [...widget.config.statuses];
     String? status =
         existing?['status'] as String? ??
-        (widget.config.statuses.isEmpty ? null : widget.config.statuses.first);
+        (statuses.isEmpty ? null : statuses.first);
+    if (status != null && !statuses.contains(status)) {
+      statuses.add(status);
+    }
     String? filePath = extra['file_path'] as String?;
+    String? error;
 
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
+          insetPadding: EdgeInsets.fromLTRB(
+            16,
+            24,
+            16,
+            24 + MediaQuery.of(ctx).viewInsets.bottom,
+          ),
           title: Text(existing == null ? app.l.t('add') : app.l.t('edit')),
           content: SingleChildScrollView(
             child: Column(
@@ -272,42 +416,66 @@ class _State extends ConsumerState<GenericModuleScreen> {
               children: [
                 TextField(
                   controller: title,
+                  autofocus: existing == null,
                   decoration: InputDecoration(labelText: app.l.t('title')),
                 ),
-                if (widget.config.categories.isNotEmpty)
+                if (categories.isNotEmpty)
                   DropdownButtonFormField<String>(
                     initialValue: category,
+                    isExpanded: true,
                     decoration: InputDecoration(labelText: app.l.t('category')),
-                    items: widget.config.categories
-                        .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                    items: categories
+                        .map(
+                          (c) => DropdownMenuItem(
+                            value: c,
+                            child: Text(
+                              displayValue(app, c),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
                         .toList(),
                     onChanged: (v) => setS(() => category = v),
                   ),
-                if (widget.config.statuses.isNotEmpty)
+                if (statuses.isNotEmpty)
                   DropdownButtonFormField<String>(
                     initialValue: status,
+                    isExpanded: true,
                     decoration: InputDecoration(labelText: app.l.t('status')),
-                    items: widget.config.statuses
-                        .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                    items: statuses
+                        .map(
+                          (c) => DropdownMenuItem(
+                            value: c,
+                            child: Text(
+                              displayValue(app, c),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
                         .toList(),
                     onChanged: (v) => setS(() => status = v),
                   ),
                 TextField(
                   controller: date,
                   decoration: InputDecoration(
-                    labelText: '${widget.config.dateLabel} (YYYY-MM-DD)',
+                    labelText:
+                        '${widget.config.dateLabel == 'Date / දිනය' ? app.l.t('date') : widget.config.dateLabel} (YYYY-MM-DD)',
                   ),
                 ),
                 if (widget.config.showAmount)
                   TextField(
                     controller: amount,
-                    keyboardType: TextInputType.number,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     decoration: InputDecoration(labelText: app.l.t('amount')),
                   ),
                 for (final f in widget.config.extraFields)
                   TextField(
                     controller: extraCtrls[f],
-                    decoration: InputDecoration(labelText: f),
+                    decoration: InputDecoration(
+                      labelText: displayValue(app, f),
+                    ),
                   ),
                 TextField(
                   controller: note,
@@ -320,19 +488,32 @@ class _State extends ConsumerState<GenericModuleScreen> {
                     icon: const Icon(Icons.attach_file),
                     label: Text(
                       filePath == null
-                          ? 'Attach file / ගොනුව අමුණන්න'
+                          ? app.l.tr('ගොනුව අමුණන්න', 'Attach file', 'ファイルを添付')
                           : filePath!.split('/').last,
+                      overflow: TextOverflow.ellipsis,
                     ),
                     onPressed: () async {
                       final res = await FilePicker.pickFile();
-                      if (res != null && res.path != null) {
+                      // Dialog may have been dismissed while picking.
+                      if (res != null && res.path != null && ctx.mounted) {
                         setS(() => filePath = res.path);
                       }
                     },
                   ),
-                  const Text(
-                    'File stays on your device; only its path is saved. Do not store identity numbers in notes. / ගොනුව ඔබේ දුරකථනයේම පවතී.',
-                    style: TextStyle(fontSize: 12),
+                  Text(
+                    app.l.tr(
+                      'ගොනුව ඔබේ දුරකථනයේම පවතී; එහි මාර්ගය පමණක් සුරැකේ. හැඳුනුම් අංක සටහන් වල නොතබන්න.',
+                      'File stays on your device; only its path is saved. Do not store identity numbers in notes.',
+                      'ファイルは端末内に残り、パスだけが保存されます。身分証番号をメモに書かないでください。',
+                    ),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ],
+                if (error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    error!,
+                    style: TextStyle(color: Theme.of(ctx).colorScheme.error),
                   ),
                 ],
               ],
@@ -344,14 +525,59 @@ class _State extends ConsumerState<GenericModuleScreen> {
               child: Text(app.l.t('cancel')),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
+              onPressed: () {
+                final amt = amount.text.trim();
+                if (title.text.trim().isEmpty) {
+                  setS(
+                    () => error = app.l.tr(
+                      'මාතෘකාව ඇතුළත් කරන්න.',
+                      'Please enter a title.',
+                      'タイトルを入力してください。',
+                    ),
+                  );
+                } else if (date.text.trim().isNotEmpty &&
+                    DateTime.tryParse(date.text.trim()) == null) {
+                  setS(
+                    () => error = app.l.tr(
+                      'දිනය YYYY-MM-DD ආකාරයට ඇතුළත් කරන්න.',
+                      'Enter the date as YYYY-MM-DD.',
+                      '日付は YYYY-MM-DD 形式で入力してください。',
+                    ),
+                  );
+                } else if (widget.config.showAmount &&
+                    amt.isNotEmpty &&
+                    (double.tryParse(amt) == null || double.parse(amt) < 0)) {
+                  setS(
+                    () => error = app.l.tr(
+                      'නිවැරදි මුදලක් ඇතුළත් කරන්න.',
+                      'Enter a valid amount.',
+                      '正しい金額を入力してください。',
+                    ),
+                  );
+                } else {
+                  Navigator.pop(ctx, true);
+                }
+              },
               child: Text(app.l.t('save')),
             ),
           ],
         ),
       ),
     );
-    if (saved != true || title.text.trim().isEmpty) return;
+    void disposeAll() {
+      title.dispose();
+      note.dispose();
+      amount.dispose();
+      date.dispose();
+      for (final c in extraCtrls.values) {
+        c.dispose();
+      }
+    }
+
+    if (saved != true || title.text.trim().isEmpty) {
+      disposeAll();
+      return;
+    }
     final newExtra = {
       for (final e in extraCtrls.entries)
         if (e.value.text.trim().isNotEmpty) e.key: e.value.text.trim(),
@@ -368,10 +594,12 @@ class _State extends ConsumerState<GenericModuleScreen> {
       'note': note.text.trim(),
       'extra': jsonEncode(newExtra),
     };
-    if (existing == null) {
+    disposeAll();
+    final existingId = existing?['id'];
+    if (existing == null || existingId is! int) {
       await app.db!.insert(widget.config.table, row);
     } else {
-      await app.db!.update(widget.config.table, existing['id'] as int, row);
+      await app.db!.update(widget.config.table, existingId, row);
     }
     app.bump();
   }
@@ -383,12 +611,14 @@ class TabbedModule extends StatelessWidget {
   final List<(String, Widget)> tabs;
   @override
   Widget build(BuildContext context) {
+    if (tabs.isEmpty) return const SizedBox.shrink();
     return DefaultTabController(
       length: tabs.length,
       child: Column(
         children: [
           TabBar(
             isScrollable: true,
+            tabAlignment: TabAlignment.start,
             tabs: [for (final t in tabs) Tab(text: t.$1)],
           ),
           Expanded(child: TabBarView(children: [for (final t in tabs) t.$2])),

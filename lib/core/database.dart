@@ -143,14 +143,8 @@ class AppDb {
       onUpgrade: (db, oldV, newV) async {
         // v1 -> v2: money-manager accounts/debts + transaction account,
         // subcategory and receipt attachment. Never drops user data.
-        if (oldV < 5) {
-          await db.execute(
-            'CREATE INDEX IF NOT EXISTS idx_chat_title ON chat_messages(title)',
-          );
-          await db.execute(
-            'CREATE INDEX IF NOT EXISTS idx_tx_category ON transactions(category)',
-          );
-        }
+        // Table-creating steps run before the v5 index step: creating an
+        // index on chat_messages before it exists would fail migration.
         if (oldV < 4) {
           await db.execute('''CREATE TABLE IF NOT EXISTS chat_messages(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -164,6 +158,14 @@ class AppDb {
             title TEXT NOT NULL, category TEXT, status TEXT, amount REAL,
             date TEXT, note TEXT, extra TEXT DEFAULT '{}',
             created_at TEXT, updated_at TEXT)''');
+        }
+        if (oldV < 5) {
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_chat_title ON chat_messages(title)',
+          );
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_tx_category ON transactions(category)',
+          );
         }
         if (oldV < 2) {
           for (final t in ['accounts', 'debts']) {
@@ -206,7 +208,7 @@ class AppDb {
     _check(table);
     final r = {
       ...row,
-      'created_at': row['created_at'] ?? _now,
+      if (table != 'settings') 'created_at': row['created_at'] ?? _now,
       if (allTables.contains(table) &&
           table != 'settings' &&
           table != 'reminders' &&
@@ -220,9 +222,17 @@ class AppDb {
 
   Future<void> update(String table, int id, Map<String, Object?> row) async {
     _check(table);
+    // reminders/notifications/ai_conversations/audit_logs/settings have no
+    // updated_at column; stamping it would make the UPDATE fail.
+    final hasUpdatedAt =
+        table != 'settings' &&
+        table != 'reminders' &&
+        table != 'notifications' &&
+        table != 'ai_conversations' &&
+        table != 'audit_logs';
     await db.update(
       table,
-      {...row, 'updated_at': _now},
+      {...row, if (hasUpdatedAt) 'updated_at': _now},
       where: 'id = ?',
       whereArgs: [id],
     );
@@ -282,19 +292,33 @@ class AppDb {
 
   /// Replaces all data. Caller must validate + get explicit user confirmation.
   Future<void> importAll(Map<String, Object?> backup) async {
-    final tables = (backup['tables'] as Map).cast<String, Object?>();
+    final rawTables = backup['tables'];
+    if (rawTables is! Map) {
+      throw const FormatException('Backup has no tables object');
+    }
+    final tables = rawTables.cast<String, Object?>();
     await db.transaction((txn) async {
       for (final t in allTables) {
+        // Only keep columns this schema actually has, so a backup from a
+        // newer app version (extra columns) cannot abort the whole import.
+        final cols = await txn.rawQuery('PRAGMA table_info($t)');
+        final allowed = {for (final c in cols) '${c['name']}'};
         await txn.delete(t);
         final rows = tables[t];
         if (rows is List) {
           for (final row in rows) {
             if (row is Map) {
-              await txn.insert(
-                t,
-                row.cast<String, Object?>(),
-                conflictAlgorithm: ConflictAlgorithm.replace,
-              );
+              final filtered = <String, Object?>{
+                for (final e in row.entries)
+                  if (allowed.contains('${e.key}')) '${e.key}': e.value,
+              };
+              if (filtered.isNotEmpty) {
+                await txn.insert(
+                  t,
+                  filtered,
+                  conflictAlgorithm: ConflictAlgorithm.replace,
+                );
+              }
             }
           }
         }
