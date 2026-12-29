@@ -64,7 +64,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect(tester.takeException(), isNull);
     expect(find.byType(NavigationBar), findsOneWidget);
-    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    // Ask Mira pill Mira is always alive (endless gentle animation),
+    // so pump frames instead of settling.
+    await tester.pump(const Duration(milliseconds: 600));
   });
 
   testWidgets('pushed route back does not crash with keep-alive FABs', (

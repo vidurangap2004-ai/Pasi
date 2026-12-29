@@ -54,6 +54,13 @@ class _AiState extends ConsumerState<AiScreen> {
   bool _kanaOpen = false;
   final _scroll = ScrollController();
   bool _typing = false;
+  bool _celebrate = false;
+  Timer? _streamTimer;
+  Timer? _celebrateTimer;
+
+  /// Last provider/static answers, so a repeated question replies
+  /// instantly instead of waiting on the network again.
+  final Map<String, (String, String)> _answerCache = {};
   String _lastProvider = 'App AI (on-device)';
   final List<_Msg> _chat = [];
 
@@ -97,6 +104,8 @@ class _AiState extends ConsumerState<AiScreen> {
 
   @override
   void dispose() {
+    _streamTimer?.cancel();
+    _celebrateTimer?.cancel();
     _input.dispose();
     _inputFocus.dispose();
     _scroll.dispose();
@@ -138,10 +147,10 @@ class _AiState extends ConsumerState<AiScreen> {
       body: Column(
         children: [
           ListTile(
-            leading: const MiraMascot(size: 44),
+            leading: MiraMascot(size: 52, alive: true, thinking: _typing, celebrate: _celebrate),
             title: Text('Mira — ${app.l.t('ai')}'),
             subtitle: Text(
-              'AI: $_lastProvider',
+              _typing ? 'Mira is thinking…' : 'App AI · $_lastProvider',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -179,19 +188,16 @@ class _AiState extends ConsumerState<AiScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
+                            const MiraMascot(size: 36, alive: true, thinking: true),
                             const SizedBox(width: 8),
                             Text(
                               app.l.tr(
-                                'Mira හිතනවා…',
-                                'Mira is typing…',
-                                'ミラが考えています…',
+                                'Mira හිතනවා',
+                                'Mira is thinking',
+                                'ミラが考えています',
                               ),
                             ),
+                            const _ThinkingDots(),
                           ],
                         ),
                       ),
@@ -570,6 +576,46 @@ class _AiState extends ConsumerState<AiScreen> {
         .catchError((_) => 0);
   }
 
+  void _happyBounce() {
+    if (!mounted) return;
+    setState(() => _celebrate = true);
+    _celebrateTimer?.cancel();
+    _celebrateTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) setState(() => _celebrate = false);
+    });
+  }
+
+  /// Streaming-like display: the full answer arrives at once from a
+  /// provider, but is revealed word by word so it feels direct and
+  /// alive instead of a long blank wait. Saved once, at the end.
+  void _appendStreaming(AppState app, String full, String provider) {
+    if (!mounted) return;
+    final msg = _Msg('assistant', '', provider: provider);
+    setState(() => _chat.add(msg));
+    final words = full.split(RegExp(r'(?<=\s)'));
+    var shown = 0;
+    _streamTimer?.cancel();
+    // ~3 words per 30ms tick: fast, but visibly streaming.
+    _streamTimer = Timer.periodic(const Duration(milliseconds: 30), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      shown = (shown + 3).clamp(0, words.length);
+      setState(() => msg.text = words.take(shown).join());
+      if (shown >= words.length) {
+        t.cancel();
+        msg.text = full;
+        app.db
+            ?.insert('ai_conversations', {'role': 'assistant', 'message': full})
+            .catchError((_) => 0);
+        _happyBounce();
+      }
+      _scrollToBottom();
+    });
+    _scrollToBottom();
+  }
+
   Future<void> _confirmAction(AppState app, _Msg m) async {
     final action = m.action!;
     try {
@@ -622,6 +668,15 @@ class _AiState extends ConsumerState<AiScreen> {
       );
       return;
     }
+    // Instant reply for a repeated question (cached last answers).
+    final cacheKey = q.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final cached = _answerCache[cacheKey];
+    if (cached != null) {
+      setState(() => _lastProvider = cached.$2);
+      _appendStreaming(app, cached.$1, cached.$2);
+      return;
+    }
+    // Typing indicator + thinking Mira appear immediately.
     setState(() => _typing = true);
     _scrollToBottom();
     (String, String) result;
@@ -635,7 +690,18 @@ class _AiState extends ConsumerState<AiScreen> {
       _typing = false;
       _lastProvider = result.$2;
     });
-    _append(app, _Msg('assistant', result.$1, provider: result.$2));
+    // Cache general/static answers only; personal-data answers are
+    // recomputed so money/tasks are never stale.
+    if (!result.$2.contains('on-device') ||
+        detectSiIntent(q) == SiIntent.greeting ||
+        detectSiIntent(q) == SiIntent.phrase ||
+        detectSiIntent(q) == SiIntent.thanks) {
+      _answerCache[cacheKey] = result;
+      if (_answerCache.length > 30) {
+        _answerCache.remove(_answerCache.keys.first);
+      }
+    }
+    _appendStreaming(app, result.$1, result.$2);
   }
 
   /// Returns (answer, providerLabel).
@@ -959,6 +1025,41 @@ class _AiState extends ConsumerState<AiScreen> {
 
 
 // ---------- Settings ----------
+/// Animated thinking dots for the typing bubble.
+class _ThinkingDots extends StatefulWidget {
+  const _ThinkingDots();
+  @override
+  State<_ThinkingDots> createState() => _ThinkingDotsState();
+}
+
+class _ThinkingDotsState extends State<_ThinkingDots>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return const Text('…');
+    }
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) {
+        final n = (_c.value * 3).floor() + 1;
+        return Text('.' * n, style: const TextStyle(fontWeight: FontWeight.bold));
+      },
+    );
+  }
+}
+
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 

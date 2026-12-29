@@ -16,7 +16,7 @@ import 'features/dashboard.dart';
 import 'features/extras.dart' show GlobalSearchScreen;
 import 'features/feed_screen.dart' show FeedScreen;
 import 'features/games.dart' show GamesScreen;
-import 'features/tour.dart' show GuidedTour;
+import 'features/tour.dart' show GuidedTour, MiraMascot;
 import 'features/finance.dart';
 import 'features/modules.dart';
 import 'features/planner.dart';
@@ -1349,7 +1349,47 @@ class _ShellState extends ConsumerState<Shell> with WidgetsBindingObserver {
           ],
         ),
       ),
-      body: _body(app),
+      body: Stack(
+        children: [
+          _body(app),
+          // Floating "Ask Mira" pill: always visible above the nav
+          // (hidden on the AI screen itself and while typing), one
+          // tap opens the chat instantly. Honest label: answers come
+          // from App AI; Muse itself has no API to connect to.
+          if (_index != modules.indexWhere((m) => m.key == 'ai') &&
+              MediaQuery.viewInsetsOf(context).bottom == 0)
+            Positioned(
+              left: 16,
+              bottom: 18,
+              child: Material(
+                color: Theme.of(context).colorScheme.primaryContainer,
+                elevation: 4,
+                borderRadius: BorderRadius.circular(28),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(28),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    _go(modules.indexWhere((m) => m.key == 'ai'));
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.fromLTRB(6, 4, 14, 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        MiraMascot(size: 38, alive: true),
+                        SizedBox(width: 6),
+                        Text(
+                          'Ask Mira',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
       // Quick-add only on the dashboard: a shell FAB on every screen
       // sat exactly on top of each module's own + button (Planner add
       // plan, Work add shift, Finance...), so those could never be tapped.

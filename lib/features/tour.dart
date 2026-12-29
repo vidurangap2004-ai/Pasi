@@ -10,8 +10,26 @@ import '../core/app_state.dart';
 /// (no photo): breathing/bouncing body, blinking eyes, waving arm,
 /// smiling mouth, rosy cheeks and sparkles. Respects reduce-motion.
 class MiraMascot extends ConsumerStatefulWidget {
-  const MiraMascot({super.key, this.size = 160});
+  const MiraMascot({
+    super.key,
+    this.size = 160,
+    this.alive = false,
+    this.thinking = false,
+    this.celebrate = false,
+  });
   final double size;
+
+  /// Always-alive mode (chat header, Ask Mira pill): gentle endless
+  /// bounce/blink/wave. Cheap: painter-only repaint inside a
+  /// RepaintBoundary, pauses offstage (TickerMode) and honours
+  /// reduce-motion. Default off keeps small avatars still.
+  final bool alive;
+
+  /// Thinking mode: faster bounce + thought bubbles.
+  final bool thinking;
+
+  /// Brief happy bounce after an answer arrives.
+  final bool celebrate;
   @override
   ConsumerState<MiraMascot> createState() => _MiraState();
 }
@@ -28,6 +46,21 @@ class _MiraState extends ConsumerState<MiraMascot>
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(MiraMascot old) {
+    super.didUpdateWidget(old);
+    if (old.thinking != widget.thinking ||
+        old.celebrate != widget.celebrate ||
+        old.alive != widget.alive) {
+      _controller.duration = Duration(
+        milliseconds: widget.thinking ? 1300 : (widget.celebrate ? 900 : 2400),
+      );
+      if (widget.alive || widget.thinking || widget.celebrate) {
+        _controller.repeat();
+      }
+    }
   }
 
   void _playOnce() {
@@ -58,11 +91,16 @@ class _MiraState extends ConsumerState<MiraMascot>
         MediaQuery.disableAnimationsOf(context) || reduceSetting;
     // Small avatars stay perfectly still; only the big tour Mira moves,
     // and only while its ticker is enabled (visible route).
+    final tickerOn = TickerMode.valuesOf(context).enabled;
     final animate =
         !reduceMotion &&
-        widget.size >= 100 &&
-        TickerMode.valuesOf(context).enabled;
-    if (animate) {
+        tickerOn &&
+        (widget.size >= 100 || widget.alive || widget.thinking);
+    if (!reduceMotion && tickerOn && (widget.alive || widget.thinking)) {
+      // Always alive, but only while visible: TickerMode mutes the
+      // controller automatically when the tab goes offstage.
+      if (!_controller.isAnimating) _controller.repeat();
+    } else if (animate) {
       _playOnce();
     } else if (_controller.isAnimating) {
       _controller.stop();
@@ -79,6 +117,8 @@ class _MiraState extends ConsumerState<MiraMascot>
             animation: _controller,
             still: !animate,
             primary: primary,
+            thinking: widget.thinking,
+            celebrate: widget.celebrate,
           ),
           size: Size.square(widget.size),
         ),
@@ -92,16 +132,20 @@ class _MiraPainter extends CustomPainter {
     required this.animation,
     required this.still,
     required this.primary,
+    this.thinking = false,
+    this.celebrate = false,
   }) : super(repaint: animation);
   final Animation<double> animation;
   final bool still;
   final Color primary;
+  final bool thinking;
+  final bool celebrate;
   double get t => still ? 0.25 : animation.value; // 0..1 loop
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
-    final bounce = math.sin(t * math.pi * 2) * w * 0.02;
+    final bounce = math.sin(t * math.pi * 2) * w * (celebrate ? 0.055 : 0.02);
     final cx = w / 2;
     final headCy = w * 0.42 + bounce;
     final headR = w * 0.27;
@@ -228,6 +272,18 @@ class _MiraPainter extends CustomPainter {
         ..strokeWidth = w * 0.016
         ..strokeCap = StrokeCap.round,
     );
+    // Thought bubbles while thinking.
+    if (thinking) {
+      for (var i = 0; i < 3; i++) {
+        final phase = (t * 2 + i * 0.33) % 1;
+        canvas.drawCircle(
+          Offset(cx + headR * (0.9 + i * 0.42), headCy - headR * (0.75 + i * 0.4)),
+          w * (0.022 + i * 0.016) * (0.7 + phase * 0.5),
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.55 + phase * 0.4),
+        );
+      }
+    }
     // Sparkles.
     for (var i = 0; i < 4; i++) {
       final phase = (t + i * 0.25) % 1;
@@ -255,7 +311,10 @@ class _MiraPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_MiraPainter old) =>
-      old.still != still || old.primary != primary;
+      old.still != still ||
+      old.primary != primary ||
+      old.thinking != thinking ||
+      old.celebrate != celebrate;
 }
 
 /// Typewriter speech-bubble text (instant when reduce-motion).
